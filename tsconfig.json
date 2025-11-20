@@ -1,0 +1,8 @@
+{
+    "compilerOptions": {
+        // ...other options
+        "jsx": "react-jsx",
+        "strictNullChecks": true // Recommended for better type inference
+    },
+    "include": ["src/**/*.ts", "src/**/*.tsx"]
+}
