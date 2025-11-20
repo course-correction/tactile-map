@@ -1,5 +1,5 @@
 {
-  "name": "parcel-vanilla-starter",
+  "name": "cad-tactile-map",
   "private": true,
   "version": "0.0.0",
   "source": "src/index.html",
@@ -10,5 +10,10 @@
   "dependencies": {},
   "devDependencies": {
     "parcel": "^2.14.0"
-  }
+  },
+  "engines": {
+    "node": ">=24.11.1",
+    "npm": ">=11.6.1"
+  },
+  "browserslist": "> 0.5%, last 2 versions, Firefox ESR, not dead"
 }
