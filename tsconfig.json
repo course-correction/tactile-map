@@ -1,8 +1,11 @@
 {
     "compilerOptions": {
-        // ...other options
-        "jsx": "react-jsx",
-        "strictNullChecks": true // Recommended for better type inference
+      // ...other options
+      "jsx": "react-jsx",
+      "strictNullChecks": true,
+      "target": "esnext",
+      "lib": ["dom", "esnext"],
+      "moduleResolution": "bundler"
     },
     "include": ["src/**/*.ts", "src/**/*.tsx"]
 }
