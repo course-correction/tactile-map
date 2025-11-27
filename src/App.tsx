@@ -403,6 +403,9 @@ function CadSvg({
           svgRef={svgRef}
           clipToolActive={clipToolActive}
           onClip={(clipPoly: Poly) => {
+            if (!gZoomRef.current) {
+              return;
+            }
             const transform = d3.zoomTransform(gZoomRef.current);
             clipPoly.points = clipPoly.points.map((point) => {
               const [x, y] = transform.invert([point.x, point.y]);
@@ -499,8 +502,8 @@ export function App() {
           wallLayers={wallLayersVisbile}
           clipToolActive={clipToolActive}
           onClipResult={(clipPoly: Poly) => {
-            console.log(clipPoly);
             setClipToolActive(false);
+            setMapDataManager(mapDataManager.applyClip(clipPoly));
           }}
         />
       )}
