@@ -1,3 +1,5 @@
+import { Map2 } from "./map2";
+
 export interface Point {
   x: number;
   y: number;
@@ -6,6 +8,11 @@ export interface Point {
 export interface Poly {
   points: Point[];
   closed: boolean;
+}
+
+interface Line {
+  p1: Point;
+  p2: Point;
 }
 
 export interface PolyWithId extends Poly {
@@ -17,6 +24,119 @@ let wallIdCounter = 0;
 export function nextWallId(): number {
   wallIdCounter += 1;
   return wallIdCounter;
+}
+
+const eps = 1e-8;
+
+function pointMul(p: Point, d: number): Point {
+  return { x: p.x * d, y: p.y * d };
+}
+
+function pointAdd(p1: Point, p2: Point): Point {
+  return { x: p1.x + p2.x, y: p1.y + p2.y };
+}
+
+function pointSub(p1: Point, p2: Point): Point {
+  return { x: p1.x - p2.x, y: p1.y - p2.y };
+}
+
+function pointCross(p1: Point, p2: Point): number {
+  // angle between p1 and p2 is positive if p1->p2 is CCW
+  return p1.x * p2.y - p1.y * p2.x;
+}
+
+function pointCrossRel(pRef: Point, p1: Point, p2: Point): number {
+  // (p1 - pRef) x (p2 - pRef)
+  return pointCross(pointSub(p1, pRef), pointSub(p2, pRef));
+}
+
+function pointHalf(p: Point): number {
+  // used for sorting points by angle around origin
+  // 0: upper half-plane (y > 0 or y == 0 and x >= 0)
+  // 1: lower half-plane (y < 0 or y == 0 and x < 0)
+  return p.y < 0 || (p.y == 0 && p.x < 0) ? 1 : 0;
+}
+
+function pointDot(p1: Point, p2: Point): number {
+  return p1.x * p2.x + p1.y * p2.y;
+}
+
+function pointDotRel(p: Point, p1: Point, p2: Point): number {
+  // (p1 - p) . (p2 - p)
+  // p between p1 and p2 => vectors have opposing angle => dot product < 0
+  return pointDot(pointSub(p1, p), pointSub(p2, p));
+}
+
+// Not related to CCW — lexicographic comparison with tolerance (compare x then y).
+function pointLt(p1: Point, p2: Point): boolean {
+  if (Math.abs(p1.x - p2.x) < eps) {
+    if (Math.abs(p1.y - p2.y) < eps) {
+      return false;
+    } else {
+      return p1.y < p2.y;
+    }
+  } else {
+    return p1.x < p2.x;
+  }
+}
+
+function pointEq(p1: Point, p2: Point): boolean {
+  return Math.abs(p1.x - p2.x) < eps && Math.abs(p1.y - p2.y) < eps;
+}
+
+function pointGte(p1: Point, p2: Point): boolean {
+  return !pointLt(p1, p2);
+}
+
+export class PointSet {
+  pointSet = new Map2<number, number, Point>();
+
+  private getPointRepr(p: Point): [number, number] {
+    return [Math.round(p.x * 1e9 + 1e-6), Math.round(p.y * 1e9 + 1e-6)];
+  }
+
+  constructor(data?: Iterable<Point>) {
+    if (data) {
+      for (const p of data) {
+        this.set(p);
+      }
+    }
+  }
+
+  set(p: Point): void {
+    const [a, b] = this.getPointRepr(p);
+    this.pointSet.set(a, b, p);
+  }
+
+  delete(p: Point): boolean {
+    const [a, b] = this.getPointRepr(p);
+    return this.pointSet.delete(a, b);
+  }
+
+  [Symbol.iterator](): IterableIterator<Point> {
+    return this.values();
+  }
+
+  values(): IterableIterator<Point> {
+    return this.pointSet.values();
+  }
+}
+
+function lineGetOrth(l: Line): Point {
+  return { x: l.p2.y - l.p1.y, y: l.p1.x - l.p2.x };
+}
+
+function lineHasPointLine(l: Line, p: Point): boolean {
+  // |(l.p2 - l.p1) x (p - l.p1)| < eps
+  // means p is on the infinite line defined by l.p1 and l.p2
+  // say line = (1, 2) to (3, 4) => y = 2x + 0, point (2, 4) => 4 = 2*2 + 0 (school yay!)
+  return Math.abs(pointCrossRel(l.p1, l.p2, p)) < eps;
+}
+
+function lineHasPointSeg(l: Line, p: Point): boolean {
+  // colinear and within segment bounds
+  // |(l.p2 - l.p1) x (p - l.p1)| < eps && (l.p1 - p) . (l.p2 - p) < eps
+  return lineHasPointLine(l, p) && pointDotRel(p, l.p1, l.p2) < eps;
 }
 
 function ccw(a: Point, b: Point, c: Point): boolean {
@@ -192,4 +312,510 @@ export function polyIntersect(clip: Poly, polyList: Poly[]): Poly[] {
   }
 
   return res.map(pointStringToPoly);
+}
+
+function interLineLine(l1: Line, l2: Line): Point[] {
+  if (Math.abs(pointCross(lineGetOrth(l1), lineGetOrth(l2))) < eps) {
+    if (lineHasPointLine(l1, l2.p1)) {
+      return [l1.p1, l1.p2];
+    } else return [];
+  }
+  const u = pointSub(l2.p2, l2.p1);
+  const v = pointSub(l1.p2, l1.p1);
+
+  const t1 = pointCross(u, pointSub(l2.p1, l1.p1)) / pointCross(u, v);
+  return [pointAdd(l1.p1, pointMul(v, t1))];
+}
+
+/**
+ * Intersection between two line segments.
+ *
+ * Returns the intersection as an array of 0, 1, or 2 Points:
+ * - []: the segments do not intersect.
+ * - [Point]: the segments intersect at a single point (including endpoint touching,
+ *   or when one or both segments degenerate to a single point).
+ * - [Point, Point]: the segments overlap over a non-zero-length colinear interval;
+ *   the returned array contains the endpoints of the overlapping interval.
+ *
+ * Notes:
+ * - Zero length segments (where p1 == p2) are treated as points. If both segments
+ *   are the same point, that point is returned. If one is a point lying on the other
+ *   segment, that point is returned.
+ * - If the underlying infinite lines do not intersect (parallel and distinct),
+ *   an empty array is returned.
+ * - If the underlying infinite lines are colinear and the segments overlap,
+ *   the intersection is the overlapping segment. The function returns its endpoints.
+ *   If the overlapping portion reduces to a single point, a single-point array is returned.
+ *
+ * @remarks
+ *.  May reorder (swap) the p1/p2 of the input Line objects
+ *   to ensure a canonical ordering of endpoints when computing overlap. Callers
+ *   should not assume the input Line objects remain unchanged after invocation.
+ */
+function interSegSeg(l1: Line, l2: Line): Point[] {
+  // handle zero-length segment l1 (a point)
+  if (pointEq(l1.p1, l1.p2)) {
+    // both are points
+    if (pointEq(l2.p1, l2.p2)) {
+      // same single point -> intersection is that point
+      if (pointEq(l1.p1, l2.p1)) {
+        return [l1.p1];
+      } else {
+        // distinct points -> no intersection
+        return [];
+      }
+    } else {
+      // l1 is a point, check if it lies on l2 segment
+      if (lineHasPointSeg(l2, l1.p1)) {
+        return [l1.p1];
+      } else return [];
+    }
+  }
+
+  // handle zero-length segment l2 (a point)
+  if (pointEq(l2.p1, l2.p2)) {
+    // check if l2 point lies on l1 segment
+    if (lineHasPointSeg(l1, l2.p1)) {
+      return [l2.p1];
+    } else {
+      return [];
+    }
+  }
+
+  // compute intersection of the underlying infinite lines
+  const li = interLineLine(l1, l2);
+  // no intersection of lines -> no segment intersection
+  if (li.length == 0) {
+    return li;
+  }
+
+  // colinear lines produce two points from interLineLine (overlap endpoints)
+  if (li.length == 2) {
+    // ensure l1 endpoints are in canonical order (p1 <= p2)
+    if (pointGte(l1.p1, l1.p2)) {
+      const tmp = l1.p1;
+      l1.p1 = l1.p2;
+      l1.p2 = tmp;
+    }
+    // ensure l2 endpoints are in canonical order (p1 <= p2)
+    if (pointGte(l2.p1, l2.p2)) {
+      const tmp = l2.p1;
+      l2.p1 = l2.p2;
+      l2.p2 = tmp;
+    }
+    const res: Point[] = [];
+    // overlap start is the later of the two starts
+    if (pointLt(l1.p1, l2.p1)) {
+      res[0] = l2.p1;
+    } else {
+      res[0] = l1.p1;
+    }
+    // overlap end is the earlier of the two ends
+    if (pointLt(l1.p2, l2.p2)) {
+      res[1] = l1.p2;
+    } else {
+      res[1] = l2.p2;
+    }
+    // if overlap collapsed to a point, return single point
+    if (pointEq(res[0], res[1])) {
+      res.pop();
+    }
+    // if computed interval is invalid (end < start) -> no overlap
+    if (res.length == 2 && pointLt(res[1], res[0])) {
+      return [];
+    } else {
+      return res;
+    }
+  }
+
+  // single intersection point from interLineLine
+  const cand = li[0];
+  // verify the intersection lies within both segments
+  if (lineHasPointSeg(l1, cand) && lineHasPointSeg(l2, cand)) {
+    return [cand];
+  } else {
+    // intersection of infinite lines falls outside one of the segments
+    return [];
+  }
+}
+
+export function findFacesFromPoly(polygons: Poly[]): Poly[] {
+  const segments = polygons.flatMap(polyToLineString).map(([p1, p2]) => {
+    return { p1, p2 };
+  });
+  const graph = build_graph(segments);
+  const cleaned = removeDanglingEdges(graph);
+  const faces = findFaces(cleaned.p, cleaned.adj);
+  faces.forEach((v) => v.push(v[0]));
+  const res = faces
+    .map((pointIds: number[]) => pointIds.map((id) => graph.p[id]))
+    .map(pointStringToPoly);
+
+  return res;
+}
+
+function build_graph(segments: Line[]): { p: Point[]; adj: number[][] } {
+  const p: Point[] = []; // list of unique points (by id)
+  const pointId = new Map2<number, number, number>(); // map from rounded coord repr to point id / p index
+  const adj: number[][] = [];
+
+  function get_point_id(pt: Point): number {
+    // create integer representation to avoid floating point key issues
+    const repr: [number, number] = [
+      Math.round(pt.x * 1e9 + 1e-6),
+      Math.round(pt.y * 1e9 + 1e-6),
+    ];
+
+    if (!pointId.has(repr[0], repr[1])) {
+      // reserve adjacency list for new point, map repr to new id
+      adj.push([]);
+      const id = pointId.size;
+      pointId.set(repr[0], repr[1], id);
+      p.push(pt);
+      return id;
+    } else {
+      return pointId.get(repr[0], repr[1]) ?? -1; // return existing id
+    }
+  }
+
+  for (let i = 0; i < segments.length; i++) {
+    // collect all intersection points along this segment (endpoints + intersections)
+    const curr: number[] = [
+      get_point_id(segments[i].p1),
+      get_point_id(segments[i].p2),
+    ];
+    for (let j = 0; j < segments.length; j++) {
+      if (i == j) {
+        continue; // skip same segment
+      }
+      const inter = interSegSeg(segments[i], segments[j]); // find intersections
+      for (const pt of inter) {
+        curr.push(get_point_id(pt)); // include intersection point id
+      }
+    }
+    // sort the point ids along the segment by coordinates (first x then y)
+    curr.sort((l, r) => {
+      return pointLt(p[l], p[r]) ? -1 : pointEq(p[l], p[r]) ? 0 : 1;
+    });
+    const uniqueCurr = [...new Set(curr)]; // remove duplicate ids while preserving order
+
+    // connect consecutive points along the segment to form edges
+    for (let j = 0; j + 1 < uniqueCurr.length; j++) {
+      const a = uniqueCurr[j],
+        b = uniqueCurr[j + 1];
+      adj[a].push(b); // add edge a->b
+      adj[b].push(a); // add edge b->a (undirected)
+    }
+  }
+  // Remove duplicate edges and sort adjacency lists numerically
+  for (let i = 0; i < adj.length; i++) {
+    adj[i] = Array.from(new Set(adj[i])).sort((a, b) => a - b);
+  }
+
+  return { p, adj }; // return vertices and adjacency
+}
+
+function removeDanglingEdges(graph: { p: Point[]; adj: number[][] }): {
+  p: Point[];
+  adj: number[][];
+} {
+  // Remove dangling edges (vertices with degree 1)
+  const p = graph.p;
+  const adj = graph.adj.map((arr) => arr.slice());
+  const n = p.length;
+
+  // Mark vertices to remove (degree <= 1) iteratively
+  const removed = new Array<boolean>(n).fill(false);
+  const deg = adj.map((nbrs) => nbrs.length);
+  const queue: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (deg[i] <= 1) {
+      queue.push(i);
+    }
+  }
+
+  while (queue.length > 0) {
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    const v = queue.shift()!;
+    if (removed[v]) {
+      continue;
+    }
+    if (deg[v] > 1) {
+      continue;
+    }
+
+    removed[v] = true;
+    for (const u of adj[v]) {
+      if (removed[u]) {
+        continue;
+      }
+      deg[u]--; // remove edge u-v
+      if (deg[u] == 1) {
+        queue.push(u);
+      }
+    }
+  }
+
+  // Rebuild compacted graph without removed vertices
+  const idMap = new Array<number>(n).fill(-1);
+  const newP: Point[] = [];
+  for (let i = 0; i < n; i++) {
+    if (!removed[i]) {
+      idMap[i] = newP.length;
+      newP.push(p[i]);
+    }
+  }
+
+  const newAdj: number[][] = [];
+  for (let i = 0; i < n; i++) {
+    if (!removed[i]) {
+      const neigh = adj[i].filter((j) => !removed[j]).map((j) => idMap[j]);
+      // ensure unique & sorted adjacency
+      newAdj.push(Array.from(new Set(neigh)).sort((a, b) => a - b));
+    }
+  }
+
+  return { p: newP, adj: newAdj };
+}
+
+function findFaces(vertices: Point[], adj: number[][]): number[][] {
+  // https://www.math.uni-hamburg.de/home/diestel/books/graph.theory/preview/Ch4.pdf
+  const n = vertices.length;
+  const used: boolean[][] = adj.map(
+    (a: number[]) => Array<boolean>(a.length).fill(false), // true if edge has been used in a face
+  );
+
+  // Sort adjacency lists counterclockwise around each vertex
+  // Precompute CCW order of edges around each vertex for next section
+  for (let i = 0; i < n; i++) {
+    adj[i].sort((l, r) => {
+      const pl = pointSub(vertices[l], vertices[i]); // Vector from vertex[i] to vertex[l]
+      const pr = pointSub(vertices[r], vertices[i]); // Vector from vertex[i] to vertex[r]
+      const h1 = pointHalf(pl); // Determine half-plane for vector pl
+      const h2 = pointHalf(pr); // Determine half-plane for vector pr
+      if (h1 != h2) {
+        return h1 - h2; // Sort by half-plane
+      }
+      return pointCross(pl, pr) > 0 ? -1 : 1; // Sort by cross product for counterclockwise order
+    });
+  }
+
+  const faces: number[][] = []; // found faces, vertex indices
+
+  // CCW traversal to find faces
+  for (let i = 0; i < n; i++) {
+    for (let edgeId = 0; edgeId < adj[i].length; edgeId++) {
+      if (used[i][edgeId]) {
+        continue;
+      }
+
+      const face: number[] = [];
+      let v = i; // Start vertex
+      let e = edgeId; // Start edge
+
+      // Traverse the edges to form a face
+      while (!used[v][e]) {
+        used[v][e] = true;
+        face.push(v); // Add the vertex to the face
+
+        // We sorted by CCW order earlier, but we need to shift depending on incoming edge
+        const u = adj[v][e]; // Get the next vertex
+        const uAdj = adj[u]; // Get the adjacency list of the next vertex
+        let e1 = uAdj.findIndex((w) => w == v); // Find the edge in u that points back to v
+        e1 = (e1 + 1) % uAdj.length; // Move to the next edge (wrap around)
+
+        v = u;
+        e = e1;
+      }
+
+      face.reverse(); // Reverse the face to maintain the correct order
+
+      // Compute signed area to determine orientation
+      const p1 = vertices[face[0]]; // First vertex of the face
+      let sum = 0; // Variable to accumulate the signed area
+      for (let j = 0; j < face.length; j++) {
+        const p2 = vertices[face[j]]; // Current vertex
+        const p3 = vertices[face[(j + 1) % face.length]]; // Next vertex (wrap around)
+        const v1 = pointSub(p2, p1); // Vector from p1 to p2
+        const v2 = pointSub(p3, p2); // Vector from p2 to p3
+        sum += pointCross(v1, v2); // Accumulate the cross product for signed area
+      }
+
+      // Determine the orientation of the face based on the signed area
+      if (sum <= 0) {
+        faces.unshift(face); // Add face to the front if clockwise or collinear
+      } else {
+        faces.push(face); // Add face to the back if counterclockwise
+      }
+    }
+  }
+
+  return faces; // Return the array of faces
+}
+
+export function centerlinesFromFaces(faces: Poly[]): Poly[][] {
+  const res = faces.map(centerlinesFromFace);
+
+  return res;
+}
+
+function centerlinesFromFace(face: Poly): Poly[] {
+  // Input is a closed polygon representing a face of a wall.
+  // A wall might be a simple rectangle.
+  // It might also contain a T-junction or similar.
+  // But an edge is allways parallel to another edge in the face (Except for junction breaks).
+  // The centerline has the same distance to both parallel edges.
+
+  if (!face.closed || face.points.length < 2) return [];
+
+  // Build edge list
+  const edges = polyToLineString(face).map(([p1, p2]) => {
+    return { p1, p2 };
+  });
+  // determine traverse direction (CW or CCW)
+  let area = 0;
+  for (const { p1, p2 } of edges) {
+    area += p1.x * p2.y - p2.x * p1.y;
+  }
+  const isCW = area < 0;
+
+  const distanceOppositeEdges: number[] = [];
+
+  // For each edge, find the opposite parallel edge and measure distance
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i];
+    let minDist = Number.POSITIVE_INFINITY;
+    for (let j = 0; j < edges.length; j++) {
+      if (i == j) continue;
+      const otherEdge = edges[j];
+
+      const v1 = pointSub(edge.p2, edge.p1);
+      const v2 = pointSub(otherEdge.p2, otherEdge.p1);
+      const cross = Math.abs(pointCross(v1, v2));
+      if (cross < eps) {
+        // parallel
+        // measure distance between edge and otherEdge
+        const dist = Math.abs(
+          pointCrossRel(edge.p1, otherEdge.p1, otherEdge.p2) /
+            Math.sqrt(pointDot(v2, v2)),
+        );
+        if (dist < eps) {
+          // overlapping edges, skip
+          continue;
+        }
+        if (dist < minDist) {
+          minDist = dist;
+        }
+      }
+    }
+    distanceOppositeEdges.push(minDist);
+  }
+
+  // For each edge, compute centerline offset towards inside of face
+  const centerlineEdges: Line[] = [];
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i];
+    const v = pointSub(edge.p2, edge.p1);
+    const len = Math.sqrt(pointDot(v, v));
+    const offsetDir = isCW
+      ? { x: v.y / len, y: -v.x / len }
+      : { x: -v.y / len, y: v.x / len };
+    const offsetDist = distanceOppositeEdges[i] / 2;
+    const offset = pointMul(offsetDir, offsetDist);
+    const cEdge: Line = {
+      p1: pointAdd(edge.p1, offset),
+      p2: pointAdd(edge.p2, offset),
+    };
+    centerlineEdges.push(cEdge);
+  }
+
+  // group by overlap and keep longest centerline segment in each group
+  const grouped: boolean[] = centerlineEdges.map(() => false);
+  const reducedCenterlines: Line[] = [];
+  for (let i = 0; i < centerlineEdges.length; i++) {
+    if (grouped[i]) continue;
+    const group: Line[] = [centerlineEdges[i]];
+    grouped[i] = true;
+    for (let j = i + 1; j < centerlineEdges.length; j++) {
+      if (grouped[j]) continue;
+      const inter = interSegSeg(centerlineEdges[i], centerlineEdges[j]);
+      if (inter.length > 0) {
+        group.push(centerlineEdges[j]);
+        grouped[j] = true;
+      }
+    }
+    // find longest line in group
+    let longestLine = group[0];
+    let longestLen = distance(longestLine.p1, longestLine.p2);
+    for (const line of group) {
+      const len = distance(line.p1, line.p2);
+      if (len > longestLen) {
+        longestLen = len;
+        longestLine = line;
+      }
+    }
+    reducedCenterlines.push(longestLine);
+  }
+
+  // extend lines twoards other edges if needed
+  for (let i = 0; i < reducedCenterlines.length; i++) {
+    // extend line at both ends by adding self and subtracting self direction vector and checking intersection with other edges
+    const line = reducedCenterlines[i];
+    const dir = pointSub(line.p2, line.p1);
+
+    // extend p1 backwards
+    const extendedP1: Line = {
+      p1: pointSub(line.p1, dir),
+      p2: line.p1,
+    };
+    let nearestP1: Point | null = null;
+    let nearestDistP1 = Number.POSITIVE_INFINITY;
+    for (let j = 0; j < reducedCenterlines.length; j++) {
+      if (i == j) {
+        continue;
+      }
+      const edge = reducedCenterlines[j];
+      const inter = interSegSeg(extendedP1, edge);
+      if (inter.length > 0) {
+        const dist = distance(line.p1, inter[0]);
+        if (dist < nearestDistP1) {
+          nearestDistP1 = dist;
+          nearestP1 = inter[0];
+        }
+      }
+    }
+    if (nearestP1) {
+      reducedCenterlines[i].p1 = nearestP1;
+    }
+
+    // extend p2 forwards
+    const extendedP2: Line = {
+      p1: line.p2,
+      p2: pointAdd(line.p2, dir),
+    };
+    let nearestP2: Point | null = null;
+    let nearestDistP2 = Number.POSITIVE_INFINITY;
+    for (let j = 0; j < reducedCenterlines.length; j++) {
+      if (i == j) {
+        continue;
+      }
+      const edge = reducedCenterlines[j];
+      const inter = interSegSeg(extendedP2, edge);
+      if (inter.length > 0) {
+        const dist = distance(line.p2, inter[0]);
+        if (dist < nearestDistP2) {
+          nearestDistP2 = dist;
+          nearestP2 = inter[0];
+        }
+      }
+    }
+    if (nearestP2) {
+      reducedCenterlines[i].p2 = nearestP2;
+    }
+  }
+
+  return reducedCenterlines.map((e) => ({
+    points: [e.p1, e.p2],
+    closed: false,
+  }));
 }

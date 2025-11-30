@@ -1,4 +1,12 @@
-import { nextWallId, Poly, polyIntersect, PolyWithId } from "./geometry";
+import {
+  centerlinesFromFaces,
+  findFacesFromPoly,
+  nextWallId,
+  Point,
+  Poly,
+  polyIntersect,
+  PolyWithId,
+} from "./geometry";
 
 interface CadJsonBlock {
   rotation: number;
@@ -24,6 +32,7 @@ abstract class MapOperation {
   abstract do(sourceWalls: WallLayer[]): { sourceWalls: WallLayer[] };
   undo() {
     // Maybe we can just store the diff from the do operation and apply it here
+    // TODO: Check where shallow copies need to be replaced
     throw new Error("Method not implemented.");
   }
   redo() {
@@ -62,6 +71,31 @@ class ClipOperation extends MapOperation {
   }
 }
 
+class AddHelplineOperation extends MapOperation {
+  private helpline: [Point, Point];
+
+  constructor(helpline: [Point, Point]) {
+    super();
+    this.helpline = helpline;
+  }
+
+  do(sourceWalls: WallLayer[]): { sourceWalls: WallLayer[] } {
+    let targetLayer = sourceWalls.find((wall) => wall.layerName == "Helplines");
+    if (targetLayer == undefined) {
+      targetLayer = { layerName: "Helplines", segments: [] };
+      sourceWalls.push(targetLayer);
+    }
+
+    targetLayer.segments.push({
+      id: nextWallId(),
+      closed: false,
+      points: this.helpline,
+    });
+
+    return { sourceWalls };
+  }
+}
+
 /**
  * Holds map data and provides methods for non destructive modification.
  */
@@ -97,16 +131,19 @@ export class MapDataManager {
     return new MapDataManager(sourceWalls);
   }
 
-  renderWalls(visibleLayers: string[]): [string, PolyWithId][] {
-    return this.sourceWalls.flatMap((wallLayer) => {
-      if (!visibleLayers.includes(wallLayer.layerName)) {
-        return [];
-      }
-      return wallLayer.segments.map((segment): [string, PolyWithId] => [
-        wallLayer.layerName,
-        segment,
-      ]);
-    });
+  renderWalls(): WallLayer[] {
+    return this.sourceWalls;
+  }
+
+  renderPlanarFaces(selectedLayers: string[]): [Poly[][], Poly[]] {
+    const polySearch = Array.from(
+      this.sourceWalls
+        .filter((wallLayer) => selectedLayers.includes(wallLayer.layerName))
+        .flatMap((wallLayer) => wallLayer.segments),
+    );
+    const faces = findFacesFromPoly(polySearch);
+    const centerlines = centerlinesFromFaces(faces);
+    return [centerlines, faces];
   }
 
   getAvailableWallLayers(): string[] {
@@ -120,6 +157,11 @@ export class MapDataManager {
 
   applyClip(clipPoly: Poly): MapDataManager {
     const op = new ClipOperation(clipPoly);
+    return this.applyOperation(op);
+  }
+
+  addHelpline(helpline: [Point, Point]): MapDataManager {
+    const op = new AddHelplineOperation(helpline);
     return this.applyOperation(op);
   }
 }

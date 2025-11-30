@@ -9,7 +9,7 @@ import {
 } from "react";
 import * as d3 from "d3";
 import * as modD3Axis from "./mod-d3-axis";
-import { Poly } from "./geometry";
+import { Point, PointSet, Poly } from "./geometry";
 import { MapDataManager } from "./map-data";
 
 function OpenCad({ onFileSelected }: { onFileSelected: (f: File) => void }) {
@@ -47,48 +47,67 @@ function Button({
         onClick();
       }}
       type="button"
-      className="cursor-pointer rounded border border-black bg-gray-200 p-2 text-black hover:border hover:border-black hover:bg-white"
+      className="cursor-pointer rounded border border-gray-500 bg-white/80 p-2 text-lg text-black transition group-hover:border-black group-hover:bg-white hover:border-black hover:outline-1"
     >
       {children}
     </button>
   );
 }
 
-function Tools({ onClip }: { onClip: () => void }) {
+function Tools({
+  onClip,
+  onSurfaceCenterline,
+  onHelperline,
+}: {
+  onClip: () => void;
+  onSurfaceCenterline: () => void;
+  onHelperline: () => void;
+}) {
   return (
-    <div className="pointer-events-auto fixed top-0 right-0 border bg-white p-5">
-      <Button onClick={onClip}>Kladderadatsch</Button>
+    <div className="group pointer-events-auto fixed -right-px -bottom-px -left-px border border-gray-500 bg-white/50 p-5 backdrop-blur-[1px] transition duration-350 ease-out hover:backdrop-blur-[3px]">
+      <div className="relative left-[50%] w-fit translate-x-[-50%] space-x-5">
+        <Button onClick={onClip}>Kladderadatsch</Button>
+        <Button onClick={onSurfaceCenterline}>Surface to Centerline</Button>
+        <Button onClick={onHelperline}>Add Helperline</Button>
+      </div>
     </div>
   );
 }
 
 function LayerSelect({
-  wallLayers,
-  onWallLayerChange,
+  visibleWallLayers,
+  mapDataManager,
+  onVisibleWallLayersChange,
 }: {
-  wallLayers: [string, boolean][];
-  onWallLayerChange: (wallLayers: [string, boolean][]) => void;
+  visibleWallLayers: string[];
+  mapDataManager: MapDataManager;
+  onVisibleWallLayersChange: (visibleWallLayers: string[]) => void;
 }) {
   return (
-    <div className="pointer-events-auto fixed right-0 bottom-0 border bg-white p-5">
-      <p>Wall layers</p>
+    <div className="pointer-events-auto fixed -top-px -left-px space-y-3 rounded-br-3xl border border-gray-500 bg-white/80 p-5 backdrop-blur-[3px] transition duration-350 ease-out hover:backdrop-blur-[5px]">
+      <h2 className="text-xl">Wall layers</h2>
       <fieldset>
-        {wallLayers.map(([layer, isActive]) => {
+        {mapDataManager.getAvailableWallLayers().map((layer) => {
+          const isActive = visibleWallLayers.includes(layer);
           return (
-            <label key={layer} className="block">
+            <label key={layer + (isActive ? "1" : "0")} className="block">
               <input
                 type="checkbox"
                 value={layer}
                 checked={isActive}
                 onChange={(e) => {
-                  const change = Array.from(wallLayers);
-                  for (const idx of change.keys()) {
-                    if (change[idx][0] == e.target.value) {
-                      change[idx] = [change[idx][0], e.target.checked];
-                      break;
-                    }
+                  let newVisibleWallLayers = Array.from(visibleWallLayers);
+                  if (
+                    e.target.checked &&
+                    !newVisibleWallLayers.includes(e.target.value)
+                  ) {
+                    newVisibleWallLayers.push(e.target.value); // This should be a set
+                  } else if (!e.target.checked) {
+                    newVisibleWallLayers = newVisibleWallLayers.filter(
+                      (v) => v != e.target.value,
+                    );
                   }
-                  onWallLayerChange(change);
+                  onVisibleWallLayersChange(newVisibleWallLayers);
                 }}
               />
               {layer}
@@ -247,16 +266,206 @@ function ClipTool({
   );
 }
 
+function CenterlineTool({
+  svgRef,
+  centerlineToolActive,
+  selectedLayers,
+  mapDataManager,
+}: {
+  svgRef: RefObject<SVGSVGElement | null>;
+  centerlineToolActive: boolean;
+  selectedLayers: string[];
+  mapDataManager: MapDataManager;
+}) {
+  const [centerlines, faces] = useMemo(() => {
+    return mapDataManager.renderPlanarFaces(selectedLayers);
+  }, [selectedLayers, mapDataManager]);
+
+  if (!centerlineToolActive) {
+    return <g />;
+  }
+
+  const facesDom = faces.map((face, idx) => {
+    const path = d3.path();
+    const start = face.points[0];
+    path.moveTo(start.x, start.y);
+    for (const point of face.points.slice(1)) {
+      path.lineTo(point.x, point.y);
+    }
+    if (face.closed) {
+      path.closePath();
+    }
+    return (
+      // eslint-disable-next-line @eslint-react/no-array-index-key
+      <path key={idx} d={path.toString()} fill={d3.schemeTableau10[idx]} />
+    );
+  });
+  const centerlinesDom = centerlines.map((lines, idx) => {
+    const facePolies = lines.map((poly, jdx) => {
+      const path = d3.path();
+      const start = poly.points[0];
+      path.moveTo(start.x, start.y);
+      for (const point of poly.points.slice(1)) {
+        path.lineTo(point.x, point.y);
+      }
+      if (poly.closed) {
+        path.closePath();
+      }
+      return (
+        <path
+          // eslint-disable-next-line @eslint-react/no-array-index-key
+          key={jdx}
+          d={path.toString()}
+          className="cursor-pointer stroke-black stroke-2"
+          vectorEffect="non-scaling-stroke"
+        />
+      );
+    });
+    return (
+      // eslint-disable-next-line @eslint-react/no-array-index-key
+      <g key={idx} className="hover:fill-red-500">
+        {facePolies}
+      </g>
+    );
+  });
+  return (
+    <g>
+      <g>{facesDom}</g>
+      <g>{centerlinesDom}</g>
+    </g>
+  );
+}
+
+function HelperlineTool({
+  svgRef,
+  mapDataManager,
+  selectedLayers,
+  onAdd,
+}: {
+  svgRef: RefObject<SVGSVGElement | null>;
+  mapDataManager: MapDataManager;
+  selectedLayers: string[];
+  onAdd: (line: [Point, Point]) => void;
+}) {
+  const [firstPoint, setFirstPoint] = useState<Point | null>();
+  const lineRef = useRef<SVGLineElement>(null);
+  //const polyAnchorRef = useRef<SVGCircleElement>(null);
+  const selectables = useMemo(() => {
+    const res = new PointSet(
+      mapDataManager
+        .renderWalls()
+        .filter((wallLayer) => selectedLayers.includes(wallLayer.layerName))
+        .flatMap((wallLayer) => wallLayer.segments)
+        .flatMap((segments) => segments.points),
+    );
+
+    if (firstPoint) {
+      res.delete(firstPoint);
+    }
+
+    return res;
+  }, [mapDataManager, selectedLayers, firstPoint]);
+
+  useEffect(() => {
+    if (!svgRef.current || !lineRef.current || !firstPoint) {
+      return;
+    }
+
+    const svg = d3.select(svgRef.current);
+    const line = d3.select(lineRef.current);
+
+    line.attr("x1", firstPoint.x).attr("y1", firstPoint.y);
+
+    svg.on("mousemove.helperlinetool", (event: PointerEvent) => {
+      // TODO: Add snap to pointer
+      const [x, y] = d3.pointer(event, lineRef.current);
+      line.attr("x2", x).attr("y2", y);
+    });
+
+    return () => {
+      svg.on("mousemove.helperlinetool", null);
+    };
+  }, [svgRef, firstPoint, lineRef]);
+
+  const selectablesDom = Array.from(selectables.values()).map((p) => {
+    return (
+      <circle
+        key={`${p.x.toString()}|${p.y.toString()}`}
+        r={0.1} // TODO: Connect to zoom translation
+        cx={p.x}
+        cy={p.y}
+        className="stroke cursor-pointer fill-white stroke-black hover:fill-black"
+        vectorEffect="non-scaling-stroke"
+        // TODO: check if parent should handle with on listener
+        onClick={() => {
+          if (!firstPoint) {
+            setFirstPoint(p);
+          } else {
+            const res: [Point, Point] = [firstPoint, p];
+            onAdd(res);
+          }
+        }}
+      />
+    );
+  });
+
+  return (
+    <g>
+      <line
+        ref={lineRef}
+        vectorEffect="non-scaling-stroke"
+        className="stroke-black stroke-1"
+      />
+      <g>{selectablesDom}</g>
+
+      {/*pathPoints?.points && (
+        <circle
+          ref={polyAnchorRef}
+          r={8}
+          cx={pathPoints.points[0].x}
+          cy={pathPoints.points[0].y}
+          className="cursor-pointer fill-gray-100 stroke-black stroke-2 hover:fill-white"
+          onClick={() => {
+            onClip({ points: pathPoints.points, closed: true });
+          }}
+          onPointerEnter={() => {
+            if (svgRef.current) {
+              // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
+              const ignore = svgRef.current as any;
+              // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+              ignore.clickLock = true;
+            }
+          }}
+          onPointerLeave={() => {
+            if (svgRef.current) {
+              // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
+              const ignore = svgRef.current as any;
+              // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+              delete ignore.clickLock;
+            }
+          }}
+        />
+      )*/}
+    </g>
+  );
+}
+
 function CadSvg({
   mapDataManager,
-  wallLayers,
+  visibleWallLayers,
   clipToolActive,
+  centerlineToolActive,
   onClipResult,
+  helplineToolActive,
+  onAddHelpline,
 }: {
   mapDataManager: MapDataManager;
-  wallLayers: string[];
+  visibleWallLayers: string[];
   clipToolActive: boolean;
+  centerlineToolActive: boolean;
   onClipResult: (clipPoly: Poly) => void;
+  helplineToolActive: boolean;
+  onAddHelpline: (helpline: [Point, Point]) => void;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const gZoomRef = useRef<SVGGElement>(null);
@@ -268,19 +477,25 @@ function CadSvg({
     width: number,
     height: number,
   ) {
-    return modD3Axis
-      .axisTop(xScale)
-      .ticks(((width + 2) / (height + 2)) * 10)
-      .tickSize(height)
-      .tickPadding(8 - height);
+    return (
+      modD3Axis
+        .axisBottom(xScale)
+        //.tickFormat(() => "")
+        .ticks(((width + 2) / (height + 2)) * 10)
+        .tickSize(height)
+        .tickPadding(8 - height)
+    );
   }
 
   function yAxis(yScale: d3.ScaleLinear<number, number>, width: number) {
-    return modD3Axis
-      .axisRight(yScale)
-      .ticks(10)
-      .tickSize(width)
-      .tickPadding(8 - width);
+    return (
+      modD3Axis
+        .axisRight(yScale)
+        //.tickFormat(() => "")
+        .ticks(10)
+        .tickSize(width)
+        .tickPadding(8 - width)
+    );
   }
 
   useEffect(() => {
@@ -302,9 +517,7 @@ function CadSvg({
 
     let xScale = d3.scaleLinear().domain([0, width]).range([0, width]);
     let yScale = d3.scaleLinear().domain([0, height]).range([0, height]);
-    gX.attr("transform", `translate(0,${height.toString()})`).call(
-      xAxis(xScale, width, height),
-    );
+    gX.attr("transform", `translate(0,0)`).call(xAxis(xScale, width, height));
     gY.call(yAxis(yScale, width));
 
     const zoomBehavior = d3
@@ -335,7 +548,7 @@ function CadSvg({
       yScale = yScale.range([0, height]);
 
       // Move axes
-      gX.attr("transform", `translate(0,${height.toString()})`);
+      gX.attr("transform", `translate(0,0)`);
 
       // Reapply zoom transform so axes redraw correctly
       const t = d3.zoomTransform(gZoomRef.current);
@@ -377,26 +590,52 @@ function CadSvg({
       <g id="y-axes" ref={gYRef} />
       <g ref={gZoomRef}>
         <g fill="transparent" stroke="black" strokeWidth="1px">
-          {mapDataManager.renderWalls(wallLayers).map(([, polyline]) => {
-            const path = d3.path();
-            const start = polyline.points[0];
-            path.moveTo(start.x, start.y);
-            for (const point of polyline.points.slice(1)) {
-              path.lineTo(point.x, point.y);
-            }
-            if (polyline.closed) {
-              path.closePath();
-            }
-            return (
-              <path
-                key={polyline.id}
-                d={path.toString()}
-                vectorEffect="non-scaling-stroke"
-                shapeRendering="crispEdges"
-              />
-            );
+          {mapDataManager.renderWalls().flatMap(({ layerName, segments }) => {
+            return segments.map((polyline) => {
+              const path = d3.path();
+              const start = polyline.points[0];
+              path.moveTo(start.x, start.y);
+              for (const point of polyline.points.slice(1)) {
+                path.lineTo(point.x, point.y);
+              }
+              if (polyline.closed) {
+                path.closePath();
+              }
+
+              const stroke = visibleWallLayers.includes(layerName)
+                ? "stroke-black"
+                : "stroke-2 [stroke-dasharray:0,6] [stroke-linecap:round]";
+
+              return (
+                <path
+                  key={polyline.id}
+                  d={path.toString()}
+                  vectorEffect="non-scaling-stroke"
+                  shapeRendering="crispEdges"
+                  className={stroke}
+                />
+              );
+            });
           })}
         </g>
+        {centerlineToolActive && (
+          <CenterlineTool
+            svgRef={svgRef}
+            centerlineToolActive={centerlineToolActive}
+            mapDataManager={mapDataManager}
+            selectedLayers={visibleWallLayers}
+          />
+        )}
+        {helplineToolActive && (
+          <HelperlineTool
+            svgRef={svgRef}
+            mapDataManager={mapDataManager}
+            selectedLayers={visibleWallLayers}
+            onAdd={(line: [Point, Point]) => {
+              onAddHelpline(line);
+            }}
+          />
+        )}
       </g>
       {clipToolActive && (
         <ClipTool
@@ -456,11 +695,11 @@ async function fetchCadJSON(bytes: ArrayBuffer): Promise<unknown> {
 export function App() {
   const [cadFile, setCadFile] = useState<File>();
   const [mapDataManager, setMapDataManager] = useState<MapDataManager>();
-  const [wallLayers, setWallLayers] = useState<[string, boolean][]>([]);
-  const wallLayersVisbile = useMemo<string[]>(() => {
-    return wallLayers.filter(([, visible]) => visible).map(([layer]) => layer);
-  }, [wallLayers]);
+  const [visibleWallLayers, setVisibleWallLayers] = useState<string[]>([]);
   const [clipToolActive, setClipToolActive] = useState<boolean>(false);
+  const [centerlineToolActive, setCenterlineToolActive] =
+    useState<boolean>(false);
+  const [helplineToolActive, setHelplineToolActive] = useState<boolean>(false);
 
   useEffect(() => {
     if (!cadFile) {
@@ -480,11 +719,7 @@ export function App() {
       }
       const mapDataManager = MapDataManager.fromDxfApiJson(cadJson);
       setMapDataManager(mapDataManager);
-      setWallLayers(
-        mapDataManager
-          .getAvailableWallLayers()
-          .map((layer: string) => [layer, true]),
-      );
+      setVisibleWallLayers(mapDataManager.getAvailableWallLayers());
     };
 
     void loadCad();
@@ -499,11 +734,17 @@ export function App() {
       {mapDataManager && (
         <CadSvg
           mapDataManager={mapDataManager}
-          wallLayers={wallLayersVisbile}
+          visibleWallLayers={visibleWallLayers}
           clipToolActive={clipToolActive}
+          centerlineToolActive={centerlineToolActive}
           onClipResult={(clipPoly: Poly) => {
             setClipToolActive(false);
             setMapDataManager(mapDataManager.applyClip(clipPoly));
+          }}
+          helplineToolActive={helplineToolActive}
+          onAddHelpline={(helpline: [Point, Point]) => {
+            setHelplineToolActive(false);
+            setMapDataManager(mapDataManager.addHelpline(helpline));
           }}
         />
       )}
@@ -517,14 +758,21 @@ export function App() {
         )}
         {mapDataManager && (
           <LayerSelect
-            wallLayers={wallLayers}
-            onWallLayerChange={setWallLayers}
+            visibleWallLayers={visibleWallLayers}
+            mapDataManager={mapDataManager}
+            onVisibleWallLayersChange={setVisibleWallLayers}
           />
         )}
         {mapDataManager && (
           <Tools
             onClip={() => {
               setClipToolActive(true);
+            }}
+            onSurfaceCenterline={() => {
+              setCenterlineToolActive((isActive) => !isActive);
+            }}
+            onHelperline={() => {
+              setHelplineToolActive(true);
             }}
           />
         )}
