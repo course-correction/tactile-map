@@ -882,3 +882,157 @@ function centerlinesFromFace(
     return { centerline, sourceEdges };
   });
 }
+
+export function snapLineEndsToEdges(
+  lines: Poly[],
+  distanceThreshold: number,
+): (Poly | null)[] {
+  const res: (Poly | null)[] = [];
+  for (const line of lines) {
+    if (line.points.length < 2 || line.closed) {
+      res.push(null);
+      continue;
+    }
+
+    // Helper to snap one end of a polyline to the closest non-colinear edge
+    const trySnapEnd = (
+      endIndex: number,
+      allLines: Poly[],
+      self: Poly,
+      threshold: number,
+    ): Point | null => {
+      const pts = self.points;
+      const n = pts.length;
+      const neighborIndex = endIndex == 0 ? 1 : n - 2;
+      const end = pts[endIndex];
+      const neighbor = pts[neighborIndex];
+
+      // Direction along the last segment towards the end
+      const seg = pointSub(end, neighbor);
+      const segLen = Math.sqrt(pointDot(seg, seg));
+      if (segLen < eps) {
+        return null; // point end, cannot determine direction
+      }
+      const dir = pointMul(seg, 1 / segLen); // unit direction from neighbor -> end
+
+      const currentLine: Line = { p1: neighbor, p2: end };
+
+      let bestPoint: Point | null = null;
+      let bestMove = Number.POSITIVE_INFINITY;
+
+      for (const other of allLines) {
+        if (other === self) continue;
+
+        const otherSegs = polyToLineString(other).map(([p1, p2]) => ({
+          p1,
+          p2,
+        }));
+        for (const s of otherSegs) {
+          // Skip colinear edges
+          const sDir = pointSub(s.p2, s.p1);
+          if (Math.abs(pointCross(seg, sDir)) < eps) continue;
+
+          // Intersect infinite line of current end segment with the infinite line of candidate edge
+          const li = interLineLine(currentLine, s);
+          if (li.length !== 1) continue; // parallel or colinear -> skip
+          const ip = li[0];
+
+          // Intersection must lie on the candidate segment
+          if (!lineHasPointSeg(s, ip)) continue;
+
+          const moveDist = distance(end, ip);
+          if (moveDist <= threshold + eps && moveDist < bestMove) {
+            bestMove = moveDist;
+            bestPoint = ip;
+          }
+        }
+      }
+
+      return bestPoint;
+    };
+
+    const n = line.points.length;
+    const newStart = trySnapEnd(0, lines, line, distanceThreshold);
+    const newEnd = trySnapEnd(n - 1, lines, line, distanceThreshold);
+
+    const startChanged =
+      newStart != null && distance(newStart, line.points[0]) > eps;
+    const endChanged =
+      newEnd != null && distance(newEnd, line.points[n - 1]) > eps;
+
+    if (!startChanged && !endChanged) {
+      res.push(null);
+      continue;
+    }
+
+    const newPoints = line.points.slice();
+    if (startChanged) {
+      newPoints[0] = newStart;
+    }
+    if (endChanged) {
+      newPoints[n - 1] = newEnd;
+    }
+
+    res.push({ points: newPoints, closed: line.closed });
+  }
+
+  return res;
+}
+
+export function computeLineEndDiffs(
+  toConsider: Poly[],
+  snapped: (Poly | null)[],
+): [Line[], Line[]] {
+  const subtracted: Line[] = [];
+  const added: Line[] = [];
+
+  // For each line that was snapped, compute for start and and each if subtracted or added line segment
+  // check if modified segment is logner than original for added segment or shorter for subtracted segment
+  for (let i = 0; i < toConsider.length; i++) {
+    const original = toConsider[i];
+    const modified = snapped[i];
+    if (modified == null) {
+      continue;
+    }
+
+    const n = original.points.length;
+
+    // check start
+    const origStartSeg: Line = {
+      p1: original.points[0],
+      p2: original.points[1],
+    };
+    const modStartSeg: Line = {
+      p1: modified.points[0],
+      p2: modified.points[1],
+    };
+    const origStartLen = distance(origStartSeg.p1, origStartSeg.p2);
+    const modStartLen = distance(modStartSeg.p1, modStartSeg.p2);
+    const diffStartLine = { p1: origStartSeg.p1, p2: modStartSeg.p1 };
+    if (modStartLen < origStartLen - eps) {
+      subtracted.push(diffStartLine);
+    } else if (modStartLen > origStartLen + eps) {
+      added.push(diffStartLine);
+    }
+
+    // check end
+    const origEndSeg: Line = {
+      p1: original.points[n - 2],
+      p2: original.points[n - 1],
+    };
+    const modEndSeg: Line = {
+      p1: modified.points[n - 2],
+      p2: modified.points[n - 1],
+    };
+    const origEndLen = distance(origEndSeg.p1, origEndSeg.p2);
+    const modEndLen = distance(modEndSeg.p1, modEndSeg.p2);
+    const diffEndLine = { p1: origEndSeg.p2, p2: modEndSeg.p2 };
+    if (modEndLen < origEndLen - eps) {
+      subtracted.push(diffEndLine);
+    } else if (modEndLen > origEndLen + eps) {
+      added.push(diffEndLine);
+    }
+  }
+
+  return [subtracted, added];
+}

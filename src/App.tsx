@@ -1,5 +1,6 @@
 import {
   ChangeEvent,
+  ComponentType,
   ReactNode,
   RefObject,
   useEffect,
@@ -47,7 +48,7 @@ function Button({
         onClick();
       }}
       type="button"
-      className="cursor-pointer rounded border border-gray-500 bg-white/80 p-2 text-lg text-black transition group-hover:border-black group-hover:bg-white hover:border-black hover:outline-1"
+      className="cursor-pointer bg-white/80 p-2 text-lg text-black outline outline-offset-0 outline-gray-500 transition group-hover:bg-white group-hover:outline-black hover:outline-2 hover:-outline-offset-1 hover:outline-black"
     >
       {children}
     </button>
@@ -58,18 +59,36 @@ function Tools({
   onClip,
   onSurfaceCenterline,
   onHelperline,
+  onSnapEnds,
 }: {
   onClip: () => void;
   onSurfaceCenterline: () => void;
   onHelperline: () => void;
+  onSnapEnds: () => void;
 }) {
   return (
     <div className="group pointer-events-auto fixed -right-px -bottom-px -left-px border border-gray-500 bg-white/50 p-5 backdrop-blur-[1px] transition duration-350 ease-out hover:backdrop-blur-[3px]">
-      <div className="relative left-[50%] w-fit translate-x-[-50%] space-x-5">
+      <div className="relative left-[50%] w-fit translate-x-[-50%] space-x-px">
         <Button onClick={onClip}>Kladderadatsch</Button>
         <Button onClick={onSurfaceCenterline}>Surface to Centerline</Button>
         <Button onClick={onHelperline}>Add Helperline</Button>
+        <Button onClick={onSnapEnds}>Snap ends</Button>
       </div>
+    </div>
+  );
+}
+
+function ToolCompanion({
+  companion,
+}: {
+  companion: {
+    Component: ComponentType;
+    props;
+  };
+}) {
+  return (
+    <div className="group pointer-events-auto fixed -top-px -right-px space-y-3 rounded-bl-3xl border border-gray-500 bg-white/80 p-5 backdrop-blur-[3px] transition duration-350 ease-out hover:backdrop-blur-[5px]">
+      <companion.Component {...companion.props} />
     </div>
   );
 }
@@ -465,6 +484,151 @@ function HelperlineTool({
   );
 }
 
+function SnapEndsToolCompanion({
+  distance,
+  onSetDistance,
+  onDoSnap,
+}: {
+  distance: number;
+  onSetDistance: (d: number) => void;
+  onDoSnap: () => void;
+}) {
+  const [inputValue, setInputValue] = useState<string>(distance.toString());
+
+  useEffect(() => {
+    // eslint-disable-next-line @eslint-react/hooks-extra/no-direct-set-state-in-use-effect
+    setInputValue(distance.toString());
+  }, [distance]);
+
+  return (
+    <div>
+      <label className="mr-2">
+        Snap distance:
+        <input
+          type="number"
+          value={inputValue}
+          className="ml-2 w-20 border border-black p-1"
+          onChange={(e) => {
+            const v = parseFloat(e.target.value);
+            setInputValue(e.target.value);
+            if (!isNaN(v) && v >= 0) {
+              onSetDistance(v);
+            }
+          }}
+        />
+      </label>
+      <Button
+        onClick={() => {
+          onDoSnap();
+        }}
+      >
+        Apply Snap
+      </Button>
+    </div>
+  );
+}
+
+function SnapEndsTool({
+  mapDataManager,
+  selectedLayers,
+  onSnapEnds,
+  setCompanion,
+}: {
+  mapDataManager: MapDataManager;
+  selectedLayers: string[];
+  onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
+  setCompanion: (companion: CompanionDescriptor) => void;
+}) {
+  const [distance, setDistance] = useState<number>(5);
+
+  const { subtracted, added, update } = useMemo(() => {
+    return mapDataManager.getWallSnapSuggestions(selectedLayers, distance);
+  }, [mapDataManager, distance]);
+
+  useEffect(() => {
+    setCompanion({
+      Component: SnapEndsToolCompanion,
+      props: {
+        distance: distance,
+        onSetDistance: (d: number) => {
+          setDistance(d);
+        },
+        onDoSnap: () => {
+          onSnapEnds(update);
+        },
+      },
+    });
+
+    return () => {
+      setCompanion(null);
+    };
+  }, [mapDataManager, update]);
+
+  const subtractedDom = subtracted.map(({ p1, p2 }, idx) => {
+    const path = d3.path();
+    path.moveTo(p1.x, p1.y);
+    path.lineTo(p2.x, p2.y);
+    return (
+      <path
+        // eslint-disable-next-line @eslint-react/no-array-index-key
+        key={idx}
+        d={path.toString()}
+        vectorEffect="non-scaling-stroke"
+        className="stroke cursor-pointer stroke-red-500 stroke-2"
+      />
+    );
+  });
+
+  const addedDom = added.map(({ p1, p2 }, idx) => {
+    const path = d3.path();
+    path.moveTo(p1.x, p1.y);
+    path.lineTo(p2.x, p2.y);
+    return (
+      <path
+        // eslint-disable-next-line @eslint-react/no-array-index-key
+        key={idx}
+        d={path.toString()}
+        vectorEffect="non-scaling-stroke"
+        className="stroke cursor-pointer stroke-green-500 stroke-2"
+      />
+    );
+  });
+  const lineEndPoints = useMemo(() => {
+    return mapDataManager
+      .renderWalls()
+      .filter((wallLayer) => selectedLayers.includes(wallLayer.layerName))
+      .flatMap((wallLayer) => wallLayer.segments)
+      .filter((poly) => {
+        return !poly.closed && poly.points.length >= 2;
+      })
+      .flatMap((poly) => {
+        return [poly.points[0], poly.points[poly.points.length - 1]];
+      });
+  }, [mapDataManager, selectedLayers]);
+
+  const lineEndPointsDom = lineEndPoints.map((point, idx) => {
+    return (
+      <circle
+        // eslint-disable-next-line @eslint-react/no-array-index-key
+        key={idx}
+        r={distance}
+        cx={point.x}
+        cy={point.y}
+        className="fill-transparent stroke-black stroke-1"
+        vectorEffect="non-scaling-stroke"
+      />
+    );
+  });
+
+  return (
+    <g>
+      <g>{subtractedDom}</g>
+      <g>{addedDom}</g>
+      <g>{lineEndPointsDom}</g>
+    </g>
+  );
+}
+
 function CadSvg({
   mapDataManager,
   visibleWallLayers,
@@ -472,8 +636,11 @@ function CadSvg({
   centerlineToolActive,
   onClipResult,
   helplineToolActive,
+  snapEndsToolActive,
+  setCompanion,
   onAddHelpline,
   onAddCenterline,
+  onSnapEnds,
 }: {
   mapDataManager: MapDataManager;
   visibleWallLayers: string[];
@@ -481,11 +648,14 @@ function CadSvg({
   centerlineToolActive: boolean;
   onClipResult: (clipPoly: Poly) => void;
   helplineToolActive: boolean;
+  snapEndsToolActive: boolean;
+  setCompanion: (companion: CompanionDescriptor) => void;
   onAddHelpline: (helpline: [Point, Point]) => void;
   onAddCenterline: (
     centerlines: { centerline: Line; sourceEdges: Line[] }[],
     face: Poly,
   ) => void;
+  onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const gZoomRef = useRef<SVGGElement>(null);
@@ -658,6 +828,14 @@ function CadSvg({
             }}
           />
         )}
+        {snapEndsToolActive && (
+          <SnapEndsTool
+            mapDataManager={mapDataManager}
+            selectedLayers={visibleWallLayers}
+            onSnapEnds={onSnapEnds}
+            setCompanion={setCompanion}
+          />
+        )}
       </g>
       {clipToolActive && (
         <ClipTool
@@ -714,6 +892,11 @@ async function fetchCadJSON(bytes: ArrayBuffer): Promise<unknown> {
   return await response.json();
 }
 
+type CompanionDescriptor = {
+  Component: ComponentType;
+  props;
+} | null;
+
 export function App() {
   const [cadFile, setCadFile] = useState<File>();
   const [mapDataManager, setMapDataManager] = useState<MapDataManager>();
@@ -722,6 +905,9 @@ export function App() {
   const [centerlineToolActive, setCenterlineToolActive] =
     useState<boolean>(false);
   const [helplineToolActive, setHelplineToolActive] = useState<boolean>(false);
+  const [snapEndsToolActive, setSnapEndsToolActive] = useState<boolean>(false);
+
+  const [companion, setCompanion] = useState<CompanionDescriptor>(null);
 
   useEffect(() => {
     if (!cadFile) {
@@ -759,12 +945,14 @@ export function App() {
           visibleWallLayers={visibleWallLayers}
           clipToolActive={clipToolActive}
           centerlineToolActive={centerlineToolActive}
+          snapEndsToolActive={snapEndsToolActive}
+          setCompanion={setCompanion}
           onAddCenterline={(
             centerlines: { centerline: Line; sourceEdges: Line[] }[],
             face: Poly,
           ) => {
-            setCenterlineToolActive(false);
             setMapDataManager(mapDataManager.addCenterline(centerlines, face));
+            setCenterlineToolActive(false);
           }}
           onClipResult={(clipPoly: Poly) => {
             setClipToolActive(false);
@@ -774,6 +962,10 @@ export function App() {
           onAddHelpline={(helpline: [Point, Point]) => {
             setHelplineToolActive(false);
             setMapDataManager(mapDataManager.addHelpline(helpline));
+          }}
+          onSnapEnds={(update) => {
+            setMapDataManager(mapDataManager.applySnapUpdate(update));
+            setSnapEndsToolActive(false);
           }}
         />
       )}
@@ -803,8 +995,12 @@ export function App() {
             onHelperline={() => {
               setHelplineToolActive(true);
             }}
+            onSnapEnds={() => {
+              setSnapEndsToolActive((isActive) => !isActive);
+            }}
           />
         )}
+        {companion && <ToolCompanion companion={companion} />}
       </div>
     </div>
   );

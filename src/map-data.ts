@@ -1,5 +1,6 @@
 import {
   centerlinesFromFaces,
+  computeLineEndDiffs,
   findFacesFromPoly,
   Line,
   nextWallId,
@@ -8,6 +9,7 @@ import {
   polyIntersect,
   PolyWithId,
   snapCenterline,
+  snapLineEndsToEdges,
 } from "./geometry";
 
 interface CadJsonBlock {
@@ -128,6 +130,36 @@ class AddCenterlineOperation extends MapOperation {
   }
 }
 
+class SnapEndsOperation extends MapOperation {
+  private update: { wallId: number; newPoints: Point[] }[];
+
+  constructor(update: { wallId: number; newPoints: Point[] }[]) {
+    super();
+    this.update = update;
+  }
+
+  do(sourceWalls: WallLayer[]): { sourceWalls: WallLayer[] } {
+    for (const layer of sourceWalls) {
+      layer.segments = layer.segments.map((segment) => {
+        const updateForSegment = this.update.find(
+          (u) => u.wallId === segment.id,
+        );
+        if (updateForSegment) {
+          return {
+            id: nextWallId(),
+            closed: segment.closed,
+            points: updateForSegment.newPoints,
+          };
+        } else {
+          return segment;
+        }
+      });
+    }
+
+    return { sourceWalls };
+  }
+}
+
 /**
  * Holds map data and provides methods for non destructive modification.
  */
@@ -185,6 +217,44 @@ export class MapDataManager {
     return result;
   }
 
+  getWallSnapSuggestions(
+    selectedLayers: string[],
+    distance: number,
+  ): {
+    subtracted: Line[];
+    added: Line[];
+    update: { wallId: number; newPoints: Point[] }[];
+  } {
+    const toConsider = this.sourceWalls
+      .filter((wallLayer) => selectedLayers.includes(wallLayer.layerName))
+      .flatMap((wallLayer) => wallLayer.segments);
+
+    const snapped: (Poly | null)[] = snapLineEndsToEdges(toConsider, distance);
+    const [subtracted, added]: [Line[], Line[]] = computeLineEndDiffs(
+      toConsider,
+      snapped,
+    );
+    // zip the updates and filter out nulls
+    const update: { wallId: number; newPoints: Point[] }[] = snapped
+      .map((poly, idx) => {
+        if (poly == null) {
+          return null;
+        } else {
+          return {
+            wallId: toConsider[idx].id,
+            newPoints: poly.points,
+          };
+        }
+      })
+      .filter((update) => update !== null);
+
+    return {
+      subtracted: subtracted,
+      added: added,
+      update: update,
+    };
+  }
+
   getAvailableWallLayers(): string[] {
     return this.sourceWalls.map((wallLayer) => wallLayer.layerName);
   }
@@ -209,6 +279,16 @@ export class MapDataManager {
     face: Poly,
   ): MapDataManager {
     const op = new AddCenterlineOperation(centerlines, face);
+    return this.applyOperation(op);
+  }
+
+  applySnapUpdate(
+    update: {
+      wallId: number;
+      newPoints: Point[];
+    }[],
+  ): MapDataManager {
+    const op = new SnapEndsOperation(update);
     return this.applyOperation(op);
   }
 }
