@@ -1,11 +1,13 @@
 import {
   centerlinesFromFaces,
   findFacesFromPoly,
+  Line,
   nextWallId,
   Point,
   Poly,
   polyIntersect,
   PolyWithId,
+  snapCenterline,
 } from "./geometry";
 
 interface CadJsonBlock {
@@ -96,6 +98,36 @@ class AddHelplineOperation extends MapOperation {
   }
 }
 
+class AddCenterlineOperation extends MapOperation {
+  private centerline: { centerline: Line; sourceEdges: Line[] }[];
+  private face: Poly;
+
+  constructor(
+    centerline: { centerline: Line; sourceEdges: Line[] }[],
+    face: Poly,
+  ) {
+    super();
+    this.centerline = centerline;
+    this.face = face;
+  }
+
+  do(sourceWalls: WallLayer[]): { sourceWalls: WallLayer[] } {
+    for (const layer of sourceWalls) {
+      layer.segments = layer.segments.map((segment) => {
+        return {
+          id: nextWallId(),
+          closed: segment.closed,
+          points: segment.points.map((point) => {
+            return snapCenterline(point, this.centerline, this.face);
+          }),
+        };
+      });
+    }
+
+    return { sourceWalls };
+  }
+}
+
 /**
  * Holds map data and provides methods for non destructive modification.
  */
@@ -135,7 +167,9 @@ export class MapDataManager {
     return this.sourceWalls;
   }
 
-  renderPlanarFaces(selectedLayers: string[]): [Poly[][], Poly[]] {
+  renderPlanarFaces(
+    selectedLayers: string[],
+  ): [{ centerline: Line; sourceEdges: Line[] }[], Poly][] {
     const polySearch = Array.from(
       this.sourceWalls
         .filter((wallLayer) => selectedLayers.includes(wallLayer.layerName))
@@ -143,7 +177,12 @@ export class MapDataManager {
     );
     const faces = findFacesFromPoly(polySearch);
     const centerlines = centerlinesFromFaces(faces);
-    return [centerlines, faces];
+    // zip
+    const result: [{ centerline: Line; sourceEdges: Line[] }[], Poly][] =
+      faces.map((face, idx) => {
+        return [centerlines[idx], face];
+      });
+    return result;
   }
 
   getAvailableWallLayers(): string[] {
@@ -162,6 +201,14 @@ export class MapDataManager {
 
   addHelpline(helpline: [Point, Point]): MapDataManager {
     const op = new AddHelplineOperation(helpline);
+    return this.applyOperation(op);
+  }
+
+  addCenterline(
+    centerlines: { centerline: Line; sourceEdges: Line[] }[],
+    face: Poly,
+  ): MapDataManager {
+    const op = new AddCenterlineOperation(centerlines, face);
     return this.applyOperation(op);
   }
 }

@@ -10,7 +10,7 @@ export interface Poly {
   closed: boolean;
 }
 
-interface Line {
+export interface Line {
   p1: Point;
   p2: Point;
 }
@@ -139,14 +139,6 @@ function lineHasPointSeg(l: Line, p: Point): boolean {
   return lineHasPointLine(l, p) && pointDotRel(p, l.p1, l.p2) < eps;
 }
 
-function ccw(a: Point, b: Point, c: Point): boolean {
-  return (c.y - a.y) * (b.x - a.x) > (b.y - a.y) * (c.x - a.x);
-}
-
-function intersect(a: Point, b: Point, c: Point, d: Point): boolean {
-  return ccw(a, c, d) != ccw(b, c, d) && ccw(a, b, c) != ccw(a, b, d);
-}
-
 function polyToLineString(poly: Poly): [Point, Point][] {
   const res: [Point, Point][] = poly.points
     .slice(1)
@@ -193,15 +185,28 @@ function filter_points_in_poly(points: Point[], poly: Poly): Point[] {
   const res: Point[] = [];
 
   for (const p of points) {
+    if (poly_segments.some((v) => lineHasPointSeg({ p1: v[0], p2: v[1] }, p))) {
+      res.push(p);
+      continue;
+    }
+
     const cast_end_x = p.x;
-    const cast_end_y = poly.points.reduce(
-      (previous, current) => Math.max(previous, current.y),
-      Number.NEGATIVE_INFINITY,
+    const cast_end_y = Math.max(
+      poly.points.reduce(
+        (previous, current) => Math.max(previous, current.y),
+        Number.NEGATIVE_INFINITY,
+      ),
+      p.y,
     );
-    const castEnd = { x: cast_end_x, y: cast_end_y };
-    const cast_cross = poly_segments.filter((v) =>
-      intersect(p, castEnd, v[0], v[1]),
-    );
+    const castEnd: Point = { x: cast_end_x, y: cast_end_y };
+    const cast_cross = poly_segments.filter((v) => {
+      const res = interSegSeg(
+        { p1: p, p2: castEnd },
+        { p1: v[0], p2: v[1] },
+      ).length;
+
+      return res == 1;
+    });
     const is_odd = cast_cross.length % 2 == 1;
     if (is_odd) {
       res.push(p);
@@ -314,6 +319,59 @@ export function polyIntersect(clip: Poly, polyList: Poly[]): Poly[] {
   return res.map(pointStringToPoly);
 }
 
+export function snapCenterline(
+  point: Point,
+  centerlines: { centerline: Line; sourceEdges: Line[] }[],
+  face: Poly,
+): Point {
+  if (!in_poly(point, face)) {
+    return point;
+  }
+
+  // Check on which source edges the point lies
+  const onCenterlines = centerlines.filter(({ sourceEdges }) => {
+    return sourceEdges.some((edge) => lineHasPointSeg(edge, point));
+  });
+
+  // if on two centerlines, snap to their intersection
+  if (onCenterlines.length == 2) {
+    const inter = interSegSeg(
+      onCenterlines[0].centerline,
+      onCenterlines[1].centerline,
+    );
+    if (inter.length > 0) {
+      return inter[0];
+    }
+  }
+
+  const closestPoints: Point[] = [];
+  for (const { centerline } of centerlines) {
+    const p1 = centerline.p1;
+    const p2 = centerline.p2;
+    // Project point onto line segment p1-p2
+    const ap = pointSub(point, p1);
+    const ab = pointSub(p2, p1);
+    const ab2 = pointDot(ab, ab);
+    const ap_ab = pointDot(ap, ab);
+    let t = ap_ab / ab2;
+    t = Math.max(0, Math.min(1, t)); // clamp t to [0, 1] for segment
+    const projection = pointAdd(p1, pointMul(ab, t));
+    closestPoints.push(projection);
+    //}
+  }
+  // Find the closest point among all projections
+  let minDist = Number.POSITIVE_INFINITY;
+  let closestPoint = point;
+  for (const cp of closestPoints) {
+    const dist = distance(point, cp);
+    if (dist < minDist) {
+      minDist = dist;
+      closestPoint = cp;
+    }
+  }
+  return closestPoint;
+}
+
 function interLineLine(l1: Line, l2: Line): Point[] {
   if (Math.abs(pointCross(lineGetOrth(l1), lineGetOrth(l2))) < eps) {
     if (lineHasPointLine(l1, l2.p1)) {
@@ -391,6 +449,8 @@ function interSegSeg(l1: Line, l2: Line): Point[] {
 
   // colinear lines produce two points from interLineLine (overlap endpoints)
   if (li.length == 2) {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const a = 0;
     // ensure l1 endpoints are in canonical order (p1 <= p2)
     if (pointGte(l1.p1, l1.p2)) {
       const tmp = l1.p1;
@@ -653,13 +713,17 @@ function findFaces(vertices: Point[], adj: number[][]): number[][] {
   return faces; // Return the array of faces
 }
 
-export function centerlinesFromFaces(faces: Poly[]): Poly[][] {
+export function centerlinesFromFaces(
+  faces: Poly[],
+): { centerline: Line; sourceEdges: Line[] }[][] {
   const res = faces.map(centerlinesFromFace);
 
   return res;
 }
 
-function centerlinesFromFace(face: Poly): Poly[] {
+function centerlinesFromFace(
+  face: Poly,
+): { centerline: Line; sourceEdges: Line[] }[] {
   // Input is a closed polygon representing a face of a wall.
   // A wall might be a simple rectangle.
   // It might also contain a T-junction or similar.
@@ -712,7 +776,7 @@ function centerlinesFromFace(face: Poly): Poly[] {
   }
 
   // For each edge, compute centerline offset towards inside of face
-  const centerlineEdges: Line[] = [];
+  const centerlineEdges: [Line, Line][] = [];
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i];
     const v = pointSub(edge.p2, edge.p1);
@@ -726,47 +790,47 @@ function centerlinesFromFace(face: Poly): Poly[] {
       p1: pointAdd(edge.p1, offset),
       p2: pointAdd(edge.p2, offset),
     };
-    centerlineEdges.push(cEdge);
+    centerlineEdges.push([cEdge, edge]);
   }
 
   // group by overlap and keep longest centerline segment in each group
   const grouped: boolean[] = centerlineEdges.map(() => false);
-  const reducedCenterlines: Line[] = [];
+  const reducedCenterlines: [Line, Line[]][] = [];
   for (let i = 0; i < centerlineEdges.length; i++) {
     if (grouped[i]) continue;
-    const group: Line[] = [centerlineEdges[i]];
+    const group: [Line, Line][] = [centerlineEdges[i]];
     grouped[i] = true;
     for (let j = i + 1; j < centerlineEdges.length; j++) {
       if (grouped[j]) continue;
-      const inter = interSegSeg(centerlineEdges[i], centerlineEdges[j]);
+      const inter = interSegSeg(centerlineEdges[i][0], centerlineEdges[j][0]);
       if (inter.length > 0) {
         group.push(centerlineEdges[j]);
         grouped[j] = true;
       }
     }
     // find longest line in group
-    let longestLine = group[0];
+    let longestLine = group[0][0];
     let longestLen = distance(longestLine.p1, longestLine.p2);
-    for (const line of group) {
-      const len = distance(line.p1, line.p2);
+    for (const [cLine] of group) {
+      const len = distance(cLine.p1, cLine.p2);
       if (len > longestLen) {
         longestLen = len;
-        longestLine = line;
+        longestLine = cLine;
       }
     }
-    reducedCenterlines.push(longestLine);
+    reducedCenterlines.push([longestLine, group.map((v) => v[1])]);
   }
 
   // extend lines twoards other edges if needed
   for (let i = 0; i < reducedCenterlines.length; i++) {
     // extend line at both ends by adding self and subtracting self direction vector and checking intersection with other edges
-    const line = reducedCenterlines[i];
-    const dir = pointSub(line.p2, line.p1);
+    const cLine = reducedCenterlines[i][0];
+    const dir = pointSub(cLine.p2, cLine.p1);
 
     // extend p1 backwards
     const extendedP1: Line = {
-      p1: pointSub(line.p1, dir),
-      p2: line.p1,
+      p1: pointSub(cLine.p1, dir),
+      p2: cLine.p1,
     };
     let nearestP1: Point | null = null;
     let nearestDistP1 = Number.POSITIVE_INFINITY;
@@ -774,10 +838,10 @@ function centerlinesFromFace(face: Poly): Poly[] {
       if (i == j) {
         continue;
       }
-      const edge = reducedCenterlines[j];
+      const edge = reducedCenterlines[j][0];
       const inter = interSegSeg(extendedP1, edge);
       if (inter.length > 0) {
-        const dist = distance(line.p1, inter[0]);
+        const dist = distance(cLine.p1, inter[0]);
         if (dist < nearestDistP1) {
           nearestDistP1 = dist;
           nearestP1 = inter[0];
@@ -785,13 +849,13 @@ function centerlinesFromFace(face: Poly): Poly[] {
       }
     }
     if (nearestP1) {
-      reducedCenterlines[i].p1 = nearestP1;
+      reducedCenterlines[i][0].p1 = nearestP1;
     }
 
     // extend p2 forwards
     const extendedP2: Line = {
-      p1: line.p2,
-      p2: pointAdd(line.p2, dir),
+      p1: cLine.p2,
+      p2: pointAdd(cLine.p2, dir),
     };
     let nearestP2: Point | null = null;
     let nearestDistP2 = Number.POSITIVE_INFINITY;
@@ -799,10 +863,10 @@ function centerlinesFromFace(face: Poly): Poly[] {
       if (i == j) {
         continue;
       }
-      const edge = reducedCenterlines[j];
+      const edge = reducedCenterlines[j][0];
       const inter = interSegSeg(extendedP2, edge);
       if (inter.length > 0) {
-        const dist = distance(line.p2, inter[0]);
+        const dist = distance(cLine.p2, inter[0]);
         if (dist < nearestDistP2) {
           nearestDistP2 = dist;
           nearestP2 = inter[0];
@@ -810,12 +874,11 @@ function centerlinesFromFace(face: Poly): Poly[] {
       }
     }
     if (nearestP2) {
-      reducedCenterlines[i].p2 = nearestP2;
+      reducedCenterlines[i][0].p2 = nearestP2;
     }
   }
 
-  return reducedCenterlines.map((e) => ({
-    points: [e.p1, e.p2],
-    closed: false,
-  }));
+  return reducedCenterlines.map(([centerline, sourceEdges]) => {
+    return { centerline, sourceEdges };
+  });
 }

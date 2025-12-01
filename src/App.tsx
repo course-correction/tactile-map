@@ -9,7 +9,7 @@ import {
 } from "react";
 import * as d3 from "d3";
 import * as modD3Axis from "./mod-d3-axis";
-import { Point, PointSet, Poly } from "./geometry";
+import { Line, Point, PointSet, Poly } from "./geometry";
 import { MapDataManager } from "./map-data";
 
 function OpenCad({ onFileSelected }: { onFileSelected: (f: File) => void }) {
@@ -267,17 +267,20 @@ function ClipTool({
 }
 
 function CenterlineTool({
-  svgRef,
   centerlineToolActive,
   selectedLayers,
   mapDataManager,
+  onAddCenterline,
 }: {
-  svgRef: RefObject<SVGSVGElement | null>;
   centerlineToolActive: boolean;
   selectedLayers: string[];
   mapDataManager: MapDataManager;
+  onAddCenterline: (
+    centerlines: { centerline: Line; sourceEdges: Line[] }[],
+    face: Poly,
+  ) => void;
 }) {
-  const [centerlines, faces] = useMemo(() => {
+  const centerlinesWithFaces = useMemo(() => {
     return mapDataManager.renderPlanarFaces(selectedLayers);
   }, [selectedLayers, mapDataManager]);
 
@@ -285,7 +288,7 @@ function CenterlineTool({
     return <g />;
   }
 
-  const facesDom = faces.map((face, idx) => {
+  const facesDom = centerlinesWithFaces.map(([centerlines, face], idx) => {
     const path = d3.path();
     const start = face.points[0];
     path.moveTo(start.x, start.y);
@@ -296,11 +299,20 @@ function CenterlineTool({
       path.closePath();
     }
     return (
-      // eslint-disable-next-line @eslint-react/no-array-index-key
-      <path key={idx} d={path.toString()} fill={d3.schemeTableau10[idx]} />
+      <path
+        // eslint-disable-next-line @eslint-react/no-array-index-key
+        key={idx}
+        d={path.toString()}
+        vectorEffect="non-scaling-stroke"
+        className="stroke cursor-pointer fill-white/50 stroke-black transition hover:fill-blue-300"
+        onClick={() => {
+          onAddCenterline(centerlines, face);
+        }}
+      />
     );
   });
-  const centerlinesDom = centerlines.map((lines, idx) => {
+  /*
+  const centerlinesDom = centerlinesWithFaces.map(([lines, face], idx) => {
     const facePolies = lines.map((poly, jdx) => {
       const path = d3.path();
       const start = poly.points[0];
@@ -328,10 +340,13 @@ function CenterlineTool({
       </g>
     );
   });
+  */
   return (
     <g>
       <g>{facesDom}</g>
-      <g>{centerlinesDom}</g>
+      {
+        //<g>{centerlinesDom}</g>
+      }
     </g>
   );
 }
@@ -458,6 +473,7 @@ function CadSvg({
   onClipResult,
   helplineToolActive,
   onAddHelpline,
+  onAddCenterline,
 }: {
   mapDataManager: MapDataManager;
   visibleWallLayers: string[];
@@ -466,6 +482,10 @@ function CadSvg({
   onClipResult: (clipPoly: Poly) => void;
   helplineToolActive: boolean;
   onAddHelpline: (helpline: [Point, Point]) => void;
+  onAddCenterline: (
+    centerlines: { centerline: Line; sourceEdges: Line[] }[],
+    face: Poly,
+  ) => void;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const gZoomRef = useRef<SVGGElement>(null);
@@ -620,10 +640,12 @@ function CadSvg({
         </g>
         {centerlineToolActive && (
           <CenterlineTool
-            svgRef={svgRef}
             centerlineToolActive={centerlineToolActive}
             mapDataManager={mapDataManager}
             selectedLayers={visibleWallLayers}
+            onAddCenterline={(centerlines, face) => {
+              onAddCenterline(centerlines, face);
+            }}
           />
         )}
         {helplineToolActive && (
@@ -737,6 +759,13 @@ export function App() {
           visibleWallLayers={visibleWallLayers}
           clipToolActive={clipToolActive}
           centerlineToolActive={centerlineToolActive}
+          onAddCenterline={(
+            centerlines: { centerline: Line; sourceEdges: Line[] }[],
+            face: Poly,
+          ) => {
+            setCenterlineToolActive(false);
+            setMapDataManager(mapDataManager.addCenterline(centerlines, face));
+          }}
           onClipResult={(clipPoly: Poly) => {
             setClipToolActive(false);
             setMapDataManager(mapDataManager.applyClip(clipPoly));
