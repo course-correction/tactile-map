@@ -140,11 +140,9 @@ function LayerSelect({
 
 function ClipTool({
   svgRef,
-  clipToolActive,
   onClip,
 }: {
   svgRef: RefObject<SVGSVGElement | null>;
-  clipToolActive: boolean;
   onClip: (poly: Poly) => void;
 }) {
   const [pathPoints, setPathPoints] = useState<Poly | null>();
@@ -190,7 +188,6 @@ function ClipTool({
   useEffect(() => {
     if (
       !svgRef.current ||
-      !clipToolActive ||
       !lineXRef.current ||
       !lineYRef.current ||
       !polyOverlayRef.current
@@ -233,15 +230,7 @@ function ClipTool({
       svg.on("mousemove.cliptool", null);
       svg.on("click.cliptool", null);
     };
-  }, [
-    svgRef,
-    clipToolActive,
-    lineXRef,
-    lineYRef,
-    polyOverlayRef,
-    pathPoints,
-    polyAnchorRef,
-  ]);
+  }, [svgRef, lineXRef, lineYRef, polyOverlayRef, pathPoints, polyAnchorRef]);
 
   return (
     <g>
@@ -286,12 +275,10 @@ function ClipTool({
 }
 
 function CenterlineTool({
-  centerlineToolActive,
   selectedLayers,
   mapDataManager,
   onAddCenterline,
 }: {
-  centerlineToolActive: boolean;
   selectedLayers: string[];
   mapDataManager: MapDataManager;
   onAddCenterline: (
@@ -302,10 +289,6 @@ function CenterlineTool({
   const centerlinesWithFaces = useMemo(() => {
     return mapDataManager.renderPlanarFaces(selectedLayers);
   }, [selectedLayers, mapDataManager]);
-
-  if (!centerlineToolActive) {
-    return <g />;
-  }
 
   const facesDom = centerlinesWithFaces.map(([centerlines, face], idx) => {
     const path = d3.path();
@@ -632,24 +615,18 @@ function SnapEndsTool({
 function CadSvg({
   mapDataManager,
   visibleWallLayers,
-  clipToolActive,
-  centerlineToolActive,
-  onClipResult,
-  helplineToolActive,
-  snapEndsToolActive,
   setCompanion,
+  activeTool,
+  onClipResult,
   onAddHelpline,
   onAddCenterline,
   onSnapEnds,
 }: {
   mapDataManager: MapDataManager;
   visibleWallLayers: string[];
-  clipToolActive: boolean;
-  centerlineToolActive: boolean;
-  onClipResult: (clipPoly: Poly) => void;
-  helplineToolActive: boolean;
-  snapEndsToolActive: boolean;
   setCompanion: (companion: CompanionDescriptor) => void;
+  activeTool: SelectedTool;
+  onClipResult: (clipPoly: Poly) => void;
   onAddHelpline: (helpline: [Point, Point]) => void;
   onAddCenterline: (
     centerlines: { centerline: Line; sourceEdges: Line[] }[],
@@ -808,9 +785,8 @@ function CadSvg({
             });
           })}
         </g>
-        {centerlineToolActive && (
+        {activeTool == SelectedTool.Centerline && (
           <CenterlineTool
-            centerlineToolActive={centerlineToolActive}
             mapDataManager={mapDataManager}
             selectedLayers={visibleWallLayers}
             onAddCenterline={(centerlines, face) => {
@@ -818,7 +794,7 @@ function CadSvg({
             }}
           />
         )}
-        {helplineToolActive && (
+        {activeTool == SelectedTool.Helperline && (
           <HelperlineTool
             svgRef={svgRef}
             mapDataManager={mapDataManager}
@@ -828,7 +804,7 @@ function CadSvg({
             }}
           />
         )}
-        {snapEndsToolActive && (
+        {activeTool == SelectedTool.SnapEnds && (
           <SnapEndsTool
             mapDataManager={mapDataManager}
             selectedLayers={visibleWallLayers}
@@ -837,10 +813,9 @@ function CadSvg({
           />
         )}
       </g>
-      {clipToolActive && (
+      {activeTool == SelectedTool.Clip && (
         <ClipTool
           svgRef={svgRef}
-          clipToolActive={clipToolActive}
           onClip={(clipPoly: Poly) => {
             if (!gZoomRef.current) {
               return;
@@ -897,17 +872,100 @@ type CompanionDescriptor = {
   props;
 } | null;
 
+enum SelectedTool {
+  None,
+  Clip,
+  Centerline,
+  Helperline,
+  SnapEnds,
+}
+
+function LineEdit({
+  mapDataManager,
+  onAddCenterline,
+  onClipResult,
+  onAddHelpline,
+  onSnapEnds,
+}: {
+  mapDataManager: MapDataManager;
+  onAddCenterline: (
+    centerlines: { centerline: Line; sourceEdges: Line[] }[],
+    face: Poly,
+  ) => void;
+  onClipResult: (clipPoly: Poly) => void;
+  onAddHelpline: (helpline: [Point, Point]) => void;
+  onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
+}) {
+  const [activeTool, setActiveTool] = useState<SelectedTool>(SelectedTool.None);
+  const [visibleWallLayers, setVisibleWallLayers] = useState<string[]>([]);
+
+  const [companion, setCompanion] = useState<CompanionDescriptor>(null);
+
+  function setActiveToolWrapper(sourceTool: SelectedTool) {
+    setActiveTool((selected) => {
+      if (selected === sourceTool) {
+        return SelectedTool.None;
+      }
+      return sourceTool;
+    });
+  }
+
+  return (
+    <div>
+      <CadSvg
+        mapDataManager={mapDataManager}
+        visibleWallLayers={visibleWallLayers}
+        activeTool={activeTool}
+        setCompanion={setCompanion}
+        onAddCenterline={(
+          centerlines: { centerline: Line; sourceEdges: Line[] }[],
+          face: Poly,
+        ) => {
+          onAddCenterline(centerlines, face);
+          setActiveToolWrapper(SelectedTool.None);
+        }}
+        onClipResult={(clipPoly: Poly) => {
+          onClipResult(clipPoly);
+          setActiveToolWrapper(SelectedTool.None);
+        }}
+        onAddHelpline={(helpline: [Point, Point]) => {
+          onAddHelpline(helpline);
+          setActiveToolWrapper(SelectedTool.None);
+        }}
+        onSnapEnds={(update) => {
+          onSnapEnds(update);
+          setActiveToolWrapper(SelectedTool.None);
+        }}
+      />
+      <div className="pointer-events-none fixed grid h-dvh w-dvw">
+        <LayerSelect
+          visibleWallLayers={visibleWallLayers}
+          mapDataManager={mapDataManager}
+          onVisibleWallLayersChange={setVisibleWallLayers}
+        />
+        <Tools
+          onClip={() => {
+            setActiveToolWrapper(SelectedTool.Clip);
+          }}
+          onSurfaceCenterline={() => {
+            setActiveToolWrapper(SelectedTool.Centerline);
+          }}
+          onHelperline={() => {
+            setActiveToolWrapper(SelectedTool.Helperline);
+          }}
+          onSnapEnds={() => {
+            setActiveToolWrapper(SelectedTool.SnapEnds);
+          }}
+        />
+        {companion && <ToolCompanion companion={companion} />}
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const [cadFile, setCadFile] = useState<File>();
   const [mapDataManager, setMapDataManager] = useState<MapDataManager>();
-  const [visibleWallLayers, setVisibleWallLayers] = useState<string[]>([]);
-  const [clipToolActive, setClipToolActive] = useState<boolean>(false);
-  const [centerlineToolActive, setCenterlineToolActive] =
-    useState<boolean>(false);
-  const [helplineToolActive, setHelplineToolActive] = useState<boolean>(false);
-  const [snapEndsToolActive, setSnapEndsToolActive] = useState<boolean>(false);
-
-  const [companion, setCompanion] = useState<CompanionDescriptor>(null);
 
   useEffect(() => {
     if (!cadFile) {
@@ -927,7 +985,6 @@ export function App() {
       }
       const mapDataManager = MapDataManager.fromDxfApiJson(cadJson);
       setMapDataManager(mapDataManager);
-      setVisibleWallLayers(mapDataManager.getAvailableWallLayers());
     };
 
     void loadCad();
@@ -940,32 +997,22 @@ export function App() {
   return (
     <div>
       {mapDataManager && (
-        <CadSvg
+        <LineEdit
           mapDataManager={mapDataManager}
-          visibleWallLayers={visibleWallLayers}
-          clipToolActive={clipToolActive}
-          centerlineToolActive={centerlineToolActive}
-          snapEndsToolActive={snapEndsToolActive}
-          setCompanion={setCompanion}
           onAddCenterline={(
             centerlines: { centerline: Line; sourceEdges: Line[] }[],
             face: Poly,
           ) => {
             setMapDataManager(mapDataManager.addCenterline(centerlines, face));
-            setCenterlineToolActive(false);
           }}
           onClipResult={(clipPoly: Poly) => {
-            setClipToolActive(false);
             setMapDataManager(mapDataManager.applyClip(clipPoly));
           }}
-          helplineToolActive={helplineToolActive}
           onAddHelpline={(helpline: [Point, Point]) => {
-            setHelplineToolActive(false);
             setMapDataManager(mapDataManager.addHelpline(helpline));
           }}
           onSnapEnds={(update) => {
             setMapDataManager(mapDataManager.applySnapUpdate(update));
-            setSnapEndsToolActive(false);
           }}
         />
       )}
@@ -977,30 +1024,6 @@ export function App() {
             }}
           />
         )}
-        {mapDataManager && (
-          <LayerSelect
-            visibleWallLayers={visibleWallLayers}
-            mapDataManager={mapDataManager}
-            onVisibleWallLayersChange={setVisibleWallLayers}
-          />
-        )}
-        {mapDataManager && (
-          <Tools
-            onClip={() => {
-              setClipToolActive(true);
-            }}
-            onSurfaceCenterline={() => {
-              setCenterlineToolActive((isActive) => !isActive);
-            }}
-            onHelperline={() => {
-              setHelplineToolActive(true);
-            }}
-            onSnapEnds={() => {
-              setSnapEndsToolActive((isActive) => !isActive);
-            }}
-          />
-        )}
-        {companion && <ToolCompanion companion={companion} />}
       </div>
     </div>
   );
