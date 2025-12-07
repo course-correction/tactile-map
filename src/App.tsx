@@ -11,7 +11,7 @@ import {
 import * as d3 from "d3";
 import * as modD3Axis from "./mod-d3-axis";
 import { Line, Point, PointSet, Poly } from "./geometry";
-import { CadSymbolLayer, MapDataManager } from "./map-data";
+import { MapDataManager } from "./map-data";
 
 function OpenCad({ onFileSelected }: { onFileSelected: (f: File) => void }) {
   function handleFileInputchange(event: ChangeEvent<HTMLInputElement>): void {
@@ -918,7 +918,9 @@ function LineEdit({
   onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
 }) {
   const [activeTool, setActiveTool] = useState<SelectedTool>(SelectedTool.None);
-  const [visibleWallLayers, setVisibleWallLayers] = useState<string[]>([]);
+  const [visibleWallLayers, setVisibleWallLayers] = useState<string[]>(
+    mapDataManager.getAvailableWallLayers(),
+  );
 
   const [companion, setCompanion] = useState<CompanionDescriptor>(null);
 

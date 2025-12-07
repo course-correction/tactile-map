@@ -176,27 +176,20 @@ export class CadSymbolLayer {
   }
 
   filter(predicate: (location: Point) => boolean): CadSymbolLayer | null {
-    const filteredIdx = this.locations
-      .map((loc, idx) => {
-        return { loc, idx };
-      })
-      .filter((v) => {
-        return predicate(v.loc[0]);
-      })
-      .map((v) => v.idx);
+    const filteredLocations = this.locations.filter(([center, ,]) =>
+      predicate(center),
+    );
 
-    const filteredLocations = filteredIdx.map((idx) => this.locations[idx]);
-
-    if (filteredLocations.length === 0) {
+    if (filteredLocations.length == 0) {
       return null;
-    } else {
-      return new CadSymbolLayer(
-        this.layerName,
-        this.cadBlockDef,
-        filteredLocations,
-        this.box,
-      );
     }
+
+    return new CadSymbolLayer(
+      this.layerName,
+      this.cadBlockDef,
+      filteredLocations,
+      this.box,
+    );
   }
 
   /**
@@ -228,17 +221,14 @@ export class CadSymbolLayer {
     return this.locations.map((loc, idx) => {
       const [center, rotation, matrix] = loc;
 
-      const svgMatrix = `matrix(${matrix[0][0]} ${matrix[1][0]} ${matrix[0][1]} ${matrix[1][1]} ${matrix[0][2]} ${matrix[1][2]})`;
+      const svgMatrix = `matrix(${matrix[0][0].toString()} ${matrix[1][0].toString()} ${matrix[0][1].toString()} ${matrix[1][1].toString()} ${matrix[0][2].toString()} ${matrix[1][2].toString()})`;
 
       return (
-        <Fragment key={`osymbol-instance-${this.layerName}-${idx.toString()}`}>
-          <use
-            key={`symbol-instance-use-${this.layerName}-${idx.toString()}`}
-            id={`symbol-instance-use-${this.layerName}-${idx.toString()}-${center.x.toString()}-${center.y.toString()}-${rotation.toString()}`}
-            href={`#symbol-cad-${this.layerName}`}
-            transform={svgMatrix}
-          />
-        </Fragment>
+        <use
+          key={`symbol-instance-${this.layerName}-${idx.toString()}-${center.x.toString()}-${center.y.toString()}`}
+          href={`#symbol-cad-${this.layerName}`}
+          transform={svgMatrix}
+        />
       );
     });
   }
@@ -442,7 +432,7 @@ export class CadSymbolLayer {
             CadSymbolLayer.renderFilledPolygon(part);
           break;
         default:
-          throw new Error(`Unsupported CAD rendering part type: ${part.type}`);
+          throw new Error("Unsupported CAD rendering part type", part);
       }
 
       elements.push(elem);
@@ -750,7 +740,7 @@ export class MapDataManager {
 
   private applyOperation(mapOperation: MapOperation): MapDataManager {
     const res = mapOperation.do(this.sourceWalls, this.symbolsCad);
-    return new MapDataManager(res.sourceWalls, this.symbolsCad);
+    return new MapDataManager(res.sourceWalls, res.symbolsCad);
   }
 
   applyClip(clipPoly: Poly): MapDataManager {
