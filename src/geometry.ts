@@ -179,7 +179,7 @@ function pointStringToPoly(pointString: Point[]): Poly {
   }
 }
 
-function filter_points_in_poly(points: Point[], poly: Poly): Point[] {
+export function filter_points_in_poly(points: Point[], poly: Poly): Point[] {
   const poly_segments = polyToLineString(poly);
 
   const res: Point[] = [];
@@ -216,7 +216,7 @@ function filter_points_in_poly(points: Point[], poly: Poly): Point[] {
   return res;
 }
 
-function in_poly(p: Point, poly: Poly): boolean {
+export function in_poly(p: Point, poly: Poly): boolean {
   return filter_points_in_poly([p], poly).length > 0;
 }
 

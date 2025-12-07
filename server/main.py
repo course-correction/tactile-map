@@ -2,6 +2,7 @@ from tempfile import NamedTemporaryFile
 from fastapi import FastAPI, Request, UploadFile
 from ezdxf.entities.insert import Insert
 from ezdxf.entities.lwpolyline import LWPolyline
+from ezdxf.addons.drawing import Frontend, RenderContext, json, properties
 from ezdxf.filemanagement import readfile as dxf_readfile
 import uvicorn
 
@@ -23,6 +24,7 @@ async def post_dxf_convert(request: Request):
 
     inserts = msp.query("INSERT")
     res_blocks = {}
+    inserted_blocks = set()
 
     for e in inserts:
         if not isinstance(e, Insert):
@@ -32,11 +34,13 @@ async def post_dxf_convert(request: Request):
             continue
 
         if block.name not in res_blocks:
+            inserted_blocks.add(block.name)
             res_blocks[block.name] = []
 
         res_blocks[block.name].append(
             {
                 "rotation": e.dxf.rotation,
+                "matrix": e.matrix44().get_2d_transformation(),
                 "location": e.dxf.insert.xyz,
             }
         )
@@ -56,9 +60,23 @@ async def post_dxf_convert(request: Request):
             "closed": e.closed,
         }
         res_polylines[e.dxf.layer].append(obj)
+
+    res_block_defs = {}
+    for name in inserted_blocks:
+        block = doc.blocks[name]
+        context = RenderContext(doc)
+        backend = json.CustomJSONBackend()
+        frontend = Frontend(context, backend)
+        frontend.draw_layout(block, layout_properties=properties.LayoutProperties.from_layout(msp))
+        json_rep = backend.get_json_data()
+        res_block_defs[name] = {
+            "base_point": block.base_point.xyz,
+            "rendering": json_rep,
+        }
         
     return {
         "blocks": res_blocks,
         "polylines": res_polylines,
+        "block_defs": res_block_defs,
     }
 

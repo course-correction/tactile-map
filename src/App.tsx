@@ -11,7 +11,7 @@ import {
 import * as d3 from "d3";
 import * as modD3Axis from "./mod-d3-axis";
 import { Line, Point, PointSet, Poly } from "./geometry";
-import { MapDataManager } from "./map-data";
+import { CadSymbolLayer, MapDataManager } from "./map-data";
 
 function OpenCad({ onFileSelected }: { onFileSelected: (f: File) => void }) {
   function handleFileInputchange(event: ChangeEvent<HTMLInputElement>): void {
@@ -201,7 +201,7 @@ function ClipTool({
     const polyOverlay = d3.select(polyOverlayRef.current);
 
     svg.on("mousemove.cliptool", (event) => {
-      let [x, y] = d3.pointer(event, svgRef.current);
+      let [x, y] = d3.pointer(event, lineXRef.current);
       if (pathPoints && polyAnchorRef.current?.matches(":hover")) {
         const start = pathPoints.points[0];
         [x, y] = [start.x, start.y];
@@ -218,7 +218,7 @@ function ClipTool({
       if (polyAnchorRef.current?.matches(":hover")) {
         return;
       }
-      const [x, y] = d3.pointer(event, svgRef.current);
+      const [x, y] = d3.pointer(event, lineXRef.current);
       setPathPoints((prev) => {
         const newPoints = prev ? [...prev.points, { x, y }] : [{ x, y }];
 
@@ -233,7 +233,7 @@ function ClipTool({
   }, [svgRef, lineXRef, lineYRef, polyOverlayRef, pathPoints, polyAnchorRef]);
 
   return (
-    <g>
+    <g className="**:[vector-effect:non-scaling-stroke]">
       <path
         ref={polyOverlayRef}
         fillRule="evenodd"
@@ -243,12 +243,12 @@ function ClipTool({
       <line ref={lineXRef} className="stroke-black stroke-1" />
       <line ref={lineYRef} className="stroke-black stroke-1" />
       {pathPoints?.points && (
-        <circle
+        <path
+          strokeLinecap="round"
+          fill="none"
+          d={`M ${pathPoints.points[0].x.toString()} ${pathPoints.points[0].y.toString()} L ${pathPoints.points[0].x.toString()} ${pathPoints.points[0].y.toString()}`}
+          className="cursor-pointer stroke-black stroke-10"
           ref={polyAnchorRef}
-          r={8}
-          cx={pathPoints.points[0].x}
-          cy={pathPoints.points[0].y}
-          className="cursor-pointer fill-gray-100 stroke-black stroke-2 hover:fill-white"
           onClick={() => {
             onClip({ points: pathPoints.points, closed: true });
           }}
@@ -683,12 +683,29 @@ function CadSvg({
     let { width, height } = svgRef.current.getBoundingClientRect();
 
     let xScale = d3.scaleLinear().domain([0, width]).range([0, width]);
-    let yScale = d3.scaleLinear().domain([0, height]).range([0, height]);
+    let yScale = d3.scaleLinear().domain([0, -height]).range([0, height]);
     gX.attr("transform", `translate(0,0)`).call(xAxis(xScale, width, height));
     gY.call(yAxis(yScale, width));
 
+    const contentBBox = gZoomRef.current.getBBox();
+    const translateExtent: [[number, number], [number, number]] = [
+      [
+        contentBBox.x - contentBBox.width / 7,
+        contentBBox.y - contentBBox.height / 7,
+      ],
+      [
+        contentBBox.x + contentBBox.width + contentBBox.width / 7,
+        contentBBox.y + contentBBox.height + contentBBox.height / 7,
+      ],
+    ];
+    const initialScale =
+      Math.min(width / contentBBox.width, height / contentBBox.height) * 0.75;
+
+    console.log(contentBBox, translateExtent, width, height);
+
     const zoomBehavior = d3
       .zoom()
+      .translateExtent(translateExtent)
       .on("zoom", (event: d3.D3ZoomEvent<SVGSVGElement, unknown>): void => {
         const t = event.transform;
         const newX = t.rescaleX(xScale);
@@ -697,6 +714,8 @@ function CadSvg({
         gY.call(yAxis(newY, width));
         g.attr("transform", t.toString());
       });
+
+    zoomBehavior.scaleTo(svg, initialScale);
 
     svg.call(zoomBehavior);
 
@@ -734,6 +753,14 @@ function CadSvg({
     };
   }, []);
 
+  const symbols = mapDataManager.renderSymbols();
+  const symbolDefsDom = symbols.map((symbol) => {
+    return symbol.renderSvgDefEntry();
+  });
+  const symbolInstancesDom = symbols.flatMap((symbol) => {
+    return symbol.renderSymbols();
+  });
+
   return (
     <svg ref={svgRef} className="fixed h-screen w-screen">
       <style>
@@ -743,92 +770,88 @@ function CadSvg({
             stroke-width: 1px;
             //stroke-dasharray: 10px 10;
             shape-rendering: optimizeSpeed;
-          }
-          .tick > text {
-            font-size: 1.3em;
-            color: #555;
-          }
-          #y-axes text {
-            transform: translateY(-1em);
-          }
-      `}
+            }
+            .tick > text {
+              font-size: 1.3em;
+              color: #555;
+              }
+              #y-axes text {
+                transform: translateY(-1em);
+                }
+                `}
       </style>
       <g id="x-axes" ref={gXRef} />
       <g id="y-axes" ref={gYRef} />
+      <defs>{symbolDefsDom}</defs>
       <g ref={gZoomRef}>
-        <g fill="transparent" stroke="black" strokeWidth="1px">
-          {mapDataManager.renderWalls().flatMap(({ layerName, segments }) => {
-            return segments.map((polyline) => {
-              const path = d3.path();
-              const start = polyline.points[0];
-              path.moveTo(start.x, start.y);
-              for (const point of polyline.points.slice(1)) {
-                path.lineTo(point.x, point.y);
-              }
-              if (polyline.closed) {
-                path.closePath();
-              }
+        <g transform="scale(1, -1)">
+          <g fill="transparent" stroke="black" strokeWidth="1px">
+            {mapDataManager.renderWalls().flatMap(({ layerName, segments }) => {
+              return segments.map((polyline) => {
+                const path = d3.path();
+                const start = polyline.points[0];
+                path.moveTo(start.x, start.y);
+                for (const point of polyline.points.slice(1)) {
+                  path.lineTo(point.x, point.y);
+                }
+                if (polyline.closed) {
+                  path.closePath();
+                }
 
-              const stroke = visibleWallLayers.includes(layerName)
-                ? "stroke-black"
-                : "stroke-2 [stroke-dasharray:0,6] [stroke-linecap:round]";
+                const stroke = visibleWallLayers.includes(layerName)
+                  ? "stroke-black"
+                  : "stroke-2 [stroke-dasharray:0,6] [stroke-linecap:round]";
 
-              return (
-                <path
-                  key={polyline.id}
-                  d={path.toString()}
-                  vectorEffect="non-scaling-stroke"
-                  shapeRendering="crispEdges"
-                  className={stroke}
-                />
-              );
-            });
-          })}
+                return (
+                  <path
+                    key={polyline.id}
+                    d={path.toString()}
+                    vectorEffect="non-scaling-stroke"
+                    shapeRendering="crispEdges"
+                    className={stroke}
+                  />
+                );
+              });
+            })}
+          </g>
+          <g>{symbolInstancesDom}</g>
+          {activeTool == SelectedTool.Centerline && (
+            <CenterlineTool
+              mapDataManager={mapDataManager}
+              selectedLayers={visibleWallLayers}
+              onAddCenterline={(centerlines, face) => {
+                onAddCenterline(centerlines, face);
+              }}
+            />
+          )}
+          {activeTool == SelectedTool.Helperline && (
+            <HelperlineTool
+              svgRef={svgRef}
+              mapDataManager={mapDataManager}
+              selectedLayers={visibleWallLayers}
+              onAdd={(line: [Point, Point]) => {
+                onAddHelpline(line);
+              }}
+            />
+          )}
+          {activeTool == SelectedTool.SnapEnds && (
+            <SnapEndsTool
+              mapDataManager={mapDataManager}
+              selectedLayers={visibleWallLayers}
+              onSnapEnds={onSnapEnds}
+              setCompanion={setCompanion}
+            />
+          )}
+          {activeTool == SelectedTool.Clip && (
+            <ClipTool
+              svgRef={svgRef}
+              onClip={(clipPoly: Poly) => {
+                onClipResult(clipPoly);
+              }}
+            />
+          )}
         </g>
-        {activeTool == SelectedTool.Centerline && (
-          <CenterlineTool
-            mapDataManager={mapDataManager}
-            selectedLayers={visibleWallLayers}
-            onAddCenterline={(centerlines, face) => {
-              onAddCenterline(centerlines, face);
-            }}
-          />
-        )}
-        {activeTool == SelectedTool.Helperline && (
-          <HelperlineTool
-            svgRef={svgRef}
-            mapDataManager={mapDataManager}
-            selectedLayers={visibleWallLayers}
-            onAdd={(line: [Point, Point]) => {
-              onAddHelpline(line);
-            }}
-          />
-        )}
-        {activeTool == SelectedTool.SnapEnds && (
-          <SnapEndsTool
-            mapDataManager={mapDataManager}
-            selectedLayers={visibleWallLayers}
-            onSnapEnds={onSnapEnds}
-            setCompanion={setCompanion}
-          />
-        )}
       </g>
-      {activeTool == SelectedTool.Clip && (
-        <ClipTool
-          svgRef={svgRef}
-          onClip={(clipPoly: Poly) => {
-            if (!gZoomRef.current) {
-              return;
-            }
-            const transform = d3.zoomTransform(gZoomRef.current);
-            clipPoly.points = clipPoly.points.map((point) => {
-              const [x, y] = transform.invert([point.x, point.y]);
-              return { x: x, y: y };
-            });
-            onClipResult(clipPoly);
-          }}
-        />
-      )}
     </svg>
   );
 }

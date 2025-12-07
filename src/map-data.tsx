@@ -1,0 +1,726 @@
+import { Fragment, JSX } from "react";
+import {
+  centerlinesFromFaces,
+  computeLineEndDiffs,
+  findFacesFromPoly,
+  in_poly,
+  Line,
+  nextWallId,
+  Point,
+  Poly,
+  polyIntersect,
+  PolyWithId,
+  snapCenterline,
+  snapLineEndsToEdges,
+} from "./geometry";
+import * as d3 from "d3";
+
+interface CadJsonBlock {
+  rotation: number;
+  matrix: number[]; // a 2D transformation as a row-major matrix in a linear array (tuple).
+  location: [number, number, number];
+}
+
+interface CadJsonPolyline {
+  vertices: [number, number, number][];
+  closed: boolean;
+}
+
+interface CadJsonRenderingPartPoint {
+  type: "point";
+  geometry: [number, number];
+}
+
+interface CadJsonRenderingPartLines {
+  type: "lines";
+  geometry:
+    | [number, number, number, number]
+    | [number, number, number, number][];
+}
+
+type SvgPathCommandMoveTo = ["M", number, number];
+type SvgPathCommandLineTo = ["L", number, number];
+type SvgPathCommandQuadTo = ["Q", number, number, number, number];
+type SvgPathCommandCubicTo = [
+  "C",
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+type SvgPathCommandClose = "Z";
+
+type SvgPathCommand =
+  | SvgPathCommandMoveTo
+  | SvgPathCommandLineTo
+  | SvgPathCommandQuadTo
+  | SvgPathCommandCubicTo
+  | SvgPathCommandClose;
+
+interface CadJsonRenderingPartPath {
+  type: "path";
+  geometry: SvgPathCommand[];
+}
+
+interface CadJsonRenderingPartFilledPaths {
+  type: "filled-paths";
+  geometry: SvgPathCommand[][];
+}
+
+type CadJsonRenderingPart =
+  | CadJsonRenderingPartPoint
+  | CadJsonRenderingPartLines
+  | CadJsonRenderingPartPath
+  | CadJsonRenderingPartFilledPaths;
+
+export interface CadJsonBlockDef {
+  base_point: [number, number, number];
+  rendering: CadJsonRenderingPart[];
+}
+
+export interface CadJson {
+  blocks: Map<string, CadJsonBlock[]>;
+  polylines: Map<string, CadJsonPolyline[]>;
+  block_defs: Map<string, CadJsonBlockDef>;
+}
+
+interface WallLayer {
+  layerName: string;
+  segments: PolyWithId[];
+}
+
+export class CadSymbolLayer {
+  private layerName: string;
+  private cadBlockDef: CadJsonBlockDef;
+  private locations: [number, number, number][]; // x, y, rotation
+  private box: Point[];
+  private locationsMatrix: number[][][];
+
+  constructor(
+    layerName: string,
+    cadBlockDef: CadJsonBlockDef,
+    locations: [number, number, number][],
+    locationsMatrix: number[][][],
+  ) {
+    this.layerName = layerName;
+    this.cadBlockDef = cadBlockDef;
+
+    const [, minX, maxX, minY, maxY] = this.renderGeometry();
+    this.box = [
+      { x: minX, y: minY },
+      { x: maxX, y: minY },
+      { x: maxX, y: maxY },
+      { x: minX, y: maxY },
+    ];
+
+    this.locations = locations
+    this.locationsMatrix = locationsMatrix;
+  }
+
+  getLayerName(): string {
+    return this.layerName;
+  }
+
+  filter(predicate: (location: Point) => boolean): CadSymbolLayer | null {
+    const filteredIdx = this.locations.map((loc, idx) => {return {loc, idx};}).filter((v) => {
+      const point: Point = { x: v.loc[0], y: v.loc[1] };
+      return predicate(point);
+    }).map((v) => v.idx);
+    
+    const filteredLocations: [number, number, number][] = filteredIdx.map((idx) => this.locations[idx]);
+    const filteredLocationsMatrix: number[][][] = filteredIdx.map((idx) => this.locationsMatrix[idx]);  
+
+
+
+    if (filteredLocations.length === 0) {
+      return null;
+    } else {
+      return new CadSymbolLayer(
+        this.layerName,
+        this.cadBlockDef,
+        filteredLocations,
+        filteredLocationsMatrix,        
+      );
+    }
+  }
+
+  /**
+   * Entry to be inserted into the SVG defs section.
+   * Referenced by actual instances via <use> elements.
+   */
+  renderSvgDefEntry(): JSX.Element {
+    const [parts] = this.renderGeometry();
+    const partsDom = parts.map((elem, idx) => (
+      // eslint-disable-next-line @eslint-react/no-array-index-key
+      <Fragment key={idx}>{elem}</Fragment>
+    ));
+
+    return (
+      <g
+        className="fill-transparent stroke-black stroke-1 **:[vector-effect:non-scaling-stroke]"
+        id={`symbol-cad-${this.layerName}`}
+        key={`symbol-cad-${this.layerName}`}
+      >
+        {partsDom}
+      </g>
+    );
+  }
+
+  /**
+   * Render <use> elements for all instances of this symbol.
+   */
+  renderSymbols(): JSX.Element[] {
+    return this.locations.map((loc, idx) => {
+      const [x, y, rotation] = loc;
+      //const translate = `translate(${x.toString()} ${y.toString()})`;
+      //const rotate = `rotate(${rotation.toString()} ${x.toString()} ${y.toString()})`;
+      //const transform = `${rotate}`;
+
+      // point transform from matrix
+      function applyMatrixToPoint(x: number, y: number, matrix: number[][]): {x: number, y: number} {
+        const vec = [x, y, 1];
+        const newX =
+          matrix[0][0] * vec[0] + matrix[0][1] * vec[1] + matrix[0][2] * vec[2];
+        const newY =
+          matrix[1][0] * vec[0] + matrix[1][1] * vec[1] + matrix[1][2] * vec[2];
+        const w =
+          matrix[2][0] * vec[0] + matrix[2][1] * vec[1] + matrix[2][2] * vec[2];
+        return { x: newX / w, y: newY / w };
+      }
+
+      const matrix = this.locationsMatrix[idx];
+
+      const dotX = x;;
+      const dotY = y;
+
+      
+      
+      // eslint-disable-next-line prefer-const
+      let corners = this.box.map((corner) => {
+        return applyMatrixToPoint(corner.x, corner.y, matrix);
+      })
+
+      
+
+      const rectPath = d3.path();
+      rectPath.moveTo(corners[0].x, corners[0].y);
+      rectPath.lineTo(corners[1].x, corners[1].y);
+      rectPath.lineTo(corners[2].x, corners[2].y);
+      rectPath.lineTo(corners[3].x, corners[3].y);
+      rectPath.closePath();
+
+      return (
+        <Fragment key={`osymbol-instance-${this.layerName}-${idx.toString()}`}>
+          <path
+            key={`symbol-instance-${this.layerName}-${idx.toString()}`}
+            id={`symbol-instance-${this.layerName}-${idx.toString()}-${x.toString()}-${y.toString()}-${rotation.toString()}`}
+            href={`#symbol-cad-${this.layerName}`}
+            //transform={transform}
+            //className="[transform-box:fill-box]"
+            strokeLinecap="round"
+            fill="none"
+            d={`M ${dotX.toString()} ${dotY.toString()} L ${dotX.toString()} ${dotY.toString()}`}
+            className="stroke-black stroke-10 [vector-effect:non-scaling-stroke]"
+          />
+          <path
+            d={rectPath.toString()}
+            className="fill-none stroke-1 stroke-black [vector-effect:non-scaling-stroke]"
+          />
+
+        </Fragment>
+      );
+    });
+  }
+
+  private renderCadPoint(
+    part: CadJsonRenderingPartPoint,
+  ): [JSX.Element, number, number, number, number] {
+    return [
+      // eslint-disable-next-line @eslint-react/no-missing-key
+      <circle cx={part.geometry[0]} cy={part.geometry[1]} />,
+      part.geometry[0],
+      part.geometry[0],
+      part.geometry[1],
+      part.geometry[1],
+    ];
+  }
+
+  private renderCadLines(
+    part: CadJsonRenderingPartLines,
+  ): [JSX.Element, number, number, number, number] {
+    const linesArray = Array.isArray(part.geometry[0])
+      ? (part.geometry as [number, number, number, number][])
+      : [part.geometry as [number, number, number, number]];
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let minY = Infinity;
+    for (const line of linesArray) {
+      minX = Math.min(minX, line[0], line[2]);
+      maxX = Math.max(maxX, line[0], line[2]);
+      minY = Math.min(minY, line[1], line[3]);
+      maxY = Math.max(maxY, line[1], line[3]);
+    }
+
+    return [
+      // eslint-disable-next-line @eslint-react/no-missing-key
+      <g>
+        {linesArray.map((line, idx) => (
+          <line
+            // eslint-disable-next-line @eslint-react/no-array-index-key
+            key={idx}
+            x1={line[0]}
+            y1={line[1]}
+            x2={line[2]}
+            y2={line[3]}
+          />
+        ))}
+      </g>,
+      minX,
+      maxX,
+      minY,
+      maxY,
+    ];
+  }
+
+  private renderCadPath(
+    part: CadJsonRenderingPartPath,
+  ): [JSX.Element, number, number, number, number] {
+    const pathData = part.geometry
+      .map((cmd) => {
+        if (typeof cmd === "string") {
+          return cmd + " ";
+        } else {
+          return cmd.join(" ") + " ";
+        }
+      })
+      .join("");
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let minY = Infinity;
+    for (const cmd of part.geometry) {
+      for (let i = 1; i < cmd.length; i += 2) {
+        const x = cmd[i] as number;
+        const y = cmd[i + 1] as number;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+      }
+    }
+
+    // eslint-disable-next-line @eslint-react/no-missing-key
+    return [<path d={pathData} />, minX, maxX, minY, maxY];
+  }
+
+  private renderFilledPaths(
+    part: CadJsonRenderingPartFilledPaths,
+  ): [JSX.Element, number, number, number, number] {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let minY = Infinity;
+    for (const pathCommands of part.geometry) {
+      for (const cmd of pathCommands) {
+        for (let i = 1; i < cmd.length; i += 2) {
+          const x = cmd[i] as number;
+          const y = cmd[i + 1] as number;
+          minX = Math.min(minX, x);
+          maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y);
+          maxY = Math.max(maxY, y);
+        }
+      }
+    }
+
+    return [
+      // eslint-disable-next-line @eslint-react/no-missing-key
+      <g>
+        {part.geometry.map((pathCommands, idx) => {
+          const pathData = pathCommands
+            .map((cmd) => {
+              if (typeof cmd === "string") {
+                return cmd + " ";
+              } else {
+                return cmd.join(" ") + " ";
+              }
+            })
+            .join("");
+          // eslint-disable-next-line @eslint-react/no-array-index-key
+          return <path key={idx} d={pathData} />;
+        })}
+      </g>,
+      minX,
+      maxX,
+      minY,
+      maxY,
+    ];
+  }
+
+  private renderGeometry(): [JSX.Element[], number, number, number, number] {
+    let [totalMinX, totalMaxX, totalMinY, totalMaxY] = [
+      Infinity,
+      -Infinity,
+      Infinity,
+      -Infinity,
+    ];
+    const elements: JSX.Element[] = [];
+    for (const part of this.cadBlockDef.rendering) {
+      let elem: JSX.Element,
+        minX: number,
+        maxX: number,
+        minY: number,
+        maxY: number;
+      switch (part.type) {
+        case "point":
+          [elem, minX, maxX, minY, maxY] = this.renderCadPoint(part);
+          break;
+        case "lines":
+          [elem, minX, maxX, minY, maxY] = this.renderCadLines(part);
+          break;
+        case "path":
+          [elem, minX, maxX, minY, maxY] = this.renderCadPath(part);
+          break;
+        case "filled-paths":
+          [elem, minX, maxX, minY, maxY] = this.renderFilledPaths(part);
+          break;
+      }
+
+      elements.push(elem);
+      totalMinX = Math.min(totalMinX, minX);
+      totalMaxX = Math.max(totalMaxX, maxX);
+      totalMinY = Math.min(totalMinY, minY);
+      totalMaxY = Math.max(totalMaxY, maxY);
+    }
+
+    return [elements, totalMinX, totalMaxX, totalMinY, totalMaxY];
+  }
+}
+
+abstract class MapOperation {
+  abstract do(
+    sourceWalls: WallLayer[],
+    symbolsCad: CadSymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] };
+  undo() {
+    // Maybe we can just store the diff from the do operation and apply it here
+    // TODO: Check where shallow copies need to be replaced
+    throw new Error("Method not implemented.");
+  }
+  redo() {
+    // Only if we use the diff solution...
+    throw new Error("Method not implemented.");
+  }
+}
+
+class ClipOperation extends MapOperation {
+  private clipPoly: Poly;
+
+  constructor(clipPoly: Poly) {
+    super();
+    this.clipPoly = clipPoly;
+  }
+
+  do(
+    sourceWalls: WallLayer[],
+    symbolsCad: CadSymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] } {
+    const newSourceWalls = sourceWalls
+      .map((wall) => {
+        return {
+          layerName: wall.layerName,
+          segments: polyIntersect(this.clipPoly, wall.segments).map(
+            (segment) => {
+              return {
+                points: segment.points,
+                closed: segment.closed,
+                id: nextWallId(),
+              };
+            },
+          ),
+        };
+      })
+      .filter((wall) => wall.segments.length > 0);
+
+    const newSymbolsCad = symbolsCad
+      .map((symbolLayer) =>
+        symbolLayer.filter((location) => in_poly(location, this.clipPoly)),
+      )
+      .filter((layer) => layer != null);
+
+    return { sourceWalls: newSourceWalls, symbolsCad: newSymbolsCad };
+  }
+}
+
+class AddHelplineOperation extends MapOperation {
+  private helpline: [Point, Point];
+
+  constructor(helpline: [Point, Point]) {
+    super();
+    this.helpline = helpline;
+  }
+
+  do(
+    sourceWalls: WallLayer[],
+    symbolsCad: CadSymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] } {
+    let targetLayer = sourceWalls.find((wall) => wall.layerName == "Helplines");
+    if (targetLayer == undefined) {
+      targetLayer = { layerName: "Helplines", segments: [] };
+      sourceWalls.push(targetLayer);
+    }
+
+    targetLayer.segments.push({
+      id: nextWallId(),
+      closed: false,
+      points: this.helpline,
+    });
+
+    return { sourceWalls, symbolsCad };
+  }
+}
+
+class AddCenterlineOperation extends MapOperation {
+  private centerline: { centerline: Line; sourceEdges: Line[] }[];
+  private face: Poly;
+
+  constructor(
+    centerline: { centerline: Line; sourceEdges: Line[] }[],
+    face: Poly,
+  ) {
+    super();
+    this.centerline = centerline;
+    this.face = face;
+  }
+
+  do(
+    sourceWalls: WallLayer[],
+    symbolsCad: CadSymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] } {
+    for (const layer of sourceWalls) {
+      layer.segments = layer.segments.map((segment) => {
+        return {
+          id: nextWallId(),
+          closed: segment.closed,
+          points: segment.points.map((point) => {
+            return snapCenterline(point, this.centerline, this.face);
+          }),
+        };
+      });
+    }
+
+    return { sourceWalls, symbolsCad };
+  }
+}
+
+class SnapEndsOperation extends MapOperation {
+  private update: { wallId: number; newPoints: Point[] }[];
+
+  constructor(update: { wallId: number; newPoints: Point[] }[]) {
+    super();
+    this.update = update;
+  }
+
+  do(
+    sourceWalls: WallLayer[],
+    symbolsCad: CadSymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] } {
+    for (const layer of sourceWalls) {
+      layer.segments = layer.segments.map((segment) => {
+        const updateForSegment = this.update.find(
+          (u) => u.wallId === segment.id,
+        );
+        if (updateForSegment) {
+          return {
+            id: nextWallId(),
+            closed: segment.closed,
+            points: updateForSegment.newPoints,
+          };
+        } else {
+          return segment;
+        }
+      });
+    }
+
+    return { sourceWalls, symbolsCad };
+  }
+}
+
+/**
+ * Holds map data and provides methods for non destructive modification.
+ */
+export class MapDataManager {
+  sourceWalls: WallLayer[];
+  symbolsCad: CadSymbolLayer[] = [];
+
+  constructor(sourceWalls: WallLayer[], symbolsCad: CadSymbolLayer[]) {
+    this.sourceWalls = sourceWalls;
+    this.symbolsCad = symbolsCad;
+  }
+
+  static fromDxfApiJson(json: unknown) {
+    const typedJson = json as CadJson;
+    const layers = Object.entries(typedJson.polylines) as [
+      string,
+      CadJsonPolyline[],
+    ][];
+
+    const sourceWalls: WallLayer[] = layers.map(([layer, polylines]) => {
+      return {
+        layerName: layer,
+        segments: polylines.map((poly) => {
+          return {
+            id: nextWallId(),
+            points: poly.vertices.map((v) => {
+              return { x: v[0], y: v[1] };
+            }),
+            closed: poly.closed,
+          };
+        }),
+      };
+    });
+
+    const symbolsCad: CadSymbolLayer[] = [];
+
+    const blocks = new Map<string, CadJsonBlock[]>(
+      Object.entries(typedJson.blocks),
+    );
+    const blockDefs = new Map<string, CadJsonBlockDef>(
+      Object.entries(typedJson.block_defs),
+    );
+
+    for (const [blockName, blockInstances] of blocks.entries()) {
+      const blockDef = blockDefs.get(blockName);
+      if (!blockDef) {
+        console.error(`No block definition found for block ${blockName}`);
+        continue;
+      }
+      const locations: [number, number, number][] = blockInstances.map(
+        (block) => {
+          return [block.location[0], block.location[1], block.rotation];
+        },
+      );
+      const locationsMatrix: number[][][] = blockInstances.map(
+        (block) => {
+          // Convert 2d matrix from linear array to 2d array
+          const m = block.matrix;
+          return [
+            [m[0], m[3], m[6]],
+            [m[1], m[4], m[7]],
+            [m[2], m[5], m[8]],
+          ];
+        },
+      );
+      const symbolLayer = new CadSymbolLayer(blockName, blockDef, locations, locationsMatrix);
+      symbolsCad.push(symbolLayer);
+    }
+
+    return new MapDataManager(sourceWalls, symbolsCad);
+  }
+
+  renderWalls(): WallLayer[] {
+    return this.sourceWalls;
+  }
+
+  renderPlanarFaces(
+    selectedLayers: string[],
+  ): [{ centerline: Line; sourceEdges: Line[] }[], Poly][] {
+    const polySearch = Array.from(
+      this.sourceWalls
+        .filter((wallLayer) => selectedLayers.includes(wallLayer.layerName))
+        .flatMap((wallLayer) => wallLayer.segments),
+    );
+    const faces = findFacesFromPoly(polySearch);
+    const centerlines = centerlinesFromFaces(faces);
+    // zip
+    const result: [{ centerline: Line; sourceEdges: Line[] }[], Poly][] =
+      faces.map((face, idx) => {
+        return [centerlines[idx], face];
+      });
+    return result;
+  }
+
+  renderSymbols(): CadSymbolLayer[] {
+    return this.symbolsCad;
+  }
+
+  getWallSnapSuggestions(
+    selectedLayers: string[],
+    distance: number,
+  ): {
+    subtracted: Line[];
+    added: Line[];
+    update: { wallId: number; newPoints: Point[] }[];
+  } {
+    const toConsider = this.sourceWalls
+      .filter((wallLayer) => selectedLayers.includes(wallLayer.layerName))
+      .flatMap((wallLayer) => wallLayer.segments);
+
+    const snapped: (Poly | null)[] = snapLineEndsToEdges(toConsider, distance);
+    const [subtracted, added]: [Line[], Line[]] = computeLineEndDiffs(
+      toConsider,
+      snapped,
+    );
+    // zip the updates and filter out nulls
+    const update: { wallId: number; newPoints: Point[] }[] = snapped
+      .map((poly, idx) => {
+        if (poly == null) {
+          return null;
+        } else {
+          return {
+            wallId: toConsider[idx].id,
+            newPoints: poly.points,
+          };
+        }
+      })
+      .filter((update) => update !== null);
+
+    return {
+      subtracted: subtracted,
+      added: added,
+      update: update,
+    };
+  }
+
+  getAvailableWallLayers(): string[] {
+    return this.sourceWalls.map((wallLayer) => wallLayer.layerName);
+  }
+
+  private applyOperation(mapOperation: MapOperation): MapDataManager {
+    const res = mapOperation.do(this.sourceWalls, this.symbolsCad);
+    return new MapDataManager(res.sourceWalls, this.symbolsCad);
+  }
+
+  applyClip(clipPoly: Poly): MapDataManager {
+    const op = new ClipOperation(clipPoly);
+    return this.applyOperation(op);
+  }
+
+  addHelpline(helpline: [Point, Point]): MapDataManager {
+    const op = new AddHelplineOperation(helpline);
+    return this.applyOperation(op);
+  }
+
+  addCenterline(
+    centerlines: { centerline: Line; sourceEdges: Line[] }[],
+    face: Poly,
+  ): MapDataManager {
+    const op = new AddCenterlineOperation(centerlines, face);
+    return this.applyOperation(op);
+  }
+
+  applySnapUpdate(
+    update: {
+      wallId: number;
+      newPoints: Point[];
+    }[],
+  ): MapDataManager {
+    const op = new SnapEndsOperation(update);
+    return this.applyOperation(op);
+  }
+}

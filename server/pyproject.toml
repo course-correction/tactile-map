@@ -5,7 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "ezdxf>=1.4.3",
+    "ezdxf[draw]>=1.4.3",
     "fastapi[standard]>=0.121.3",
 ]
 [project.scripts]
