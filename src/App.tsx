@@ -95,12 +95,16 @@ function ToolCompanion({
 
 function LayerSelect({
   visibleWallLayers,
+  visibleSymbolLayers,
   mapDataManager,
   onVisibleWallLayersChange,
+  onVisibleSymbolLayersChange,
 }: {
   visibleWallLayers: string[];
+  visibleSymbolLayers: string[];
   mapDataManager: MapDataManager;
   onVisibleWallLayersChange: (visibleWallLayers: string[]) => void;
+  onVisibleSymbolLayersChange: (visibleSymbolLayers: string[]) => void;
 }) {
   return (
     <div className="pointer-events-auto fixed -top-px -left-px space-y-3 rounded-br-3xl border border-gray-500 bg-white/80 p-5 backdrop-blur-[3px] transition duration-350 ease-out hover:backdrop-blur-[5px]">
@@ -127,6 +131,36 @@ function LayerSelect({
                     );
                   }
                   onVisibleWallLayersChange(newVisibleWallLayers);
+                }}
+              />
+              {layer}
+            </label>
+          );
+        })}
+      </fieldset>
+      <h2 className="text-xl">Symbol layers</h2>
+      <fieldset>
+        {mapDataManager.getAvailableSymbolLayers().map((layer) => {
+          const isActive = visibleSymbolLayers.includes(layer);
+          return (
+            <label key={layer + (isActive ? "1" : "0")} className="block">
+              <input
+                type="checkbox"
+                value={layer}
+                checked={isActive}
+                onChange={(e) => {
+                  let newVisibleSymbolLayers = Array.from(visibleSymbolLayers);
+                  if (
+                    e.target.checked &&
+                    !newVisibleSymbolLayers.includes(e.target.value)
+                  ) {
+                    newVisibleSymbolLayers.push(e.target.value); // This should be a set
+                  } else if (!e.target.checked) {
+                    newVisibleSymbolLayers = newVisibleSymbolLayers.filter(
+                      (v) => v != e.target.value,
+                    );
+                  }
+                  onVisibleSymbolLayersChange(newVisibleSymbolLayers);
                 }}
               />
               {layer}
@@ -615,6 +649,7 @@ function SnapEndsTool({
 function CadSvg({
   mapDataManager,
   visibleWallLayers,
+  visibleSymbolLayers,
   setCompanion,
   activeTool,
   onClipResult,
@@ -624,6 +659,7 @@ function CadSvg({
 }: {
   mapDataManager: MapDataManager;
   visibleWallLayers: string[];
+  visibleSymbolLayers: string[];
   setCompanion: (companion: CompanionDescriptor) => void;
   activeTool: SelectedTool;
   onClipResult: (clipPoly: Poly) => void;
@@ -751,13 +787,18 @@ function CadSvg({
     };
   }, []);
 
-  const symbols = mapDataManager.renderSymbols();
-  const symbolDefsDom = symbols.map((symbol) => {
-    return symbol.renderSvgDefEntry();
-  });
-  const symbolInstancesDom = symbols.flatMap((symbol) => {
-    return symbol.renderSymbols();
-  });
+  const [symbolDefs, symbolInstances] = useMemo(() => {
+    const symbols = mapDataManager.renderSymbols();
+
+    const symbolDefsDom = symbols.map((symbol) => {
+      return { layer: symbol.getLayerName(), node: symbol.renderSvgDefEntry() };
+    });
+    const symbolInstancesDom = symbols.flatMap((symbol) => {
+      return symbol.renderSymbols();
+    });
+
+    return [symbolDefsDom, symbolInstancesDom];
+  }, [mapDataManager]);
 
   return (
     <svg ref={svgRef} className="fixed h-screen w-screen">
@@ -780,7 +821,34 @@ function CadSvg({
       </style>
       <g id="x-axes" ref={gXRef} />
       <g id="y-axes" ref={gYRef} />
-      <defs>{symbolDefsDom}</defs>
+      <defs>
+        {symbolDefs
+          .filter(({ layer }) => visibleSymbolLayers.includes(layer))
+          .map(({ layer, node }) => {
+            return (
+              <g
+                className="fill-transparent stroke-black stroke-1 **:[vector-effect:non-scaling-stroke]"
+                id={`symbol-cad-${layer}`}
+                key={layer}
+              >
+                {node}
+              </g>
+            );
+          })}
+        {symbolDefs
+          .filter(({ layer }) => !visibleSymbolLayers.includes(layer))
+          .map(({ layer, node }) => {
+            return (
+              <g
+                className="fill-transparent stroke-black stroke-1 [stroke-dasharray:0,3] [stroke-linecap:round] **:[vector-effect:non-scaling-stroke]"
+                id={`symbol-cad-${layer}`}
+                key={layer}
+              >
+                {node}
+              </g>
+            );
+          })}
+      </defs>
       <g ref={gZoomRef}>
         <g transform="scale(1, -1)">
           <g fill="transparent" stroke="black" strokeWidth="1px">
@@ -798,7 +866,7 @@ function CadSvg({
 
                 const stroke = visibleWallLayers.includes(layerName)
                   ? "stroke-black"
-                  : "stroke-2 [stroke-dasharray:0,6] [stroke-linecap:round]";
+                  : "stroke-2 [stroke-dasharray:0,5] [stroke-linecap:round]";
 
                 return (
                   <path
@@ -812,7 +880,7 @@ function CadSvg({
               });
             })}
           </g>
-          <g>{symbolInstancesDom}</g>
+          <g>{symbolInstances}</g>
           {activeTool == SelectedTool.Centerline && (
             <CenterlineTool
               mapDataManager={mapDataManager}
@@ -921,6 +989,9 @@ function LineEdit({
   const [visibleWallLayers, setVisibleWallLayers] = useState<string[]>(
     mapDataManager.getAvailableWallLayers(),
   );
+  const [visibleSymbolLayers, setVisibleSymbolLayers] = useState<string[]>(
+    mapDataManager.getAvailableSymbolLayers(),
+  );
 
   const [companion, setCompanion] = useState<CompanionDescriptor>(null);
 
@@ -938,6 +1009,7 @@ function LineEdit({
       <CadSvg
         mapDataManager={mapDataManager}
         visibleWallLayers={visibleWallLayers}
+        visibleSymbolLayers={visibleSymbolLayers}
         activeTool={activeTool}
         setCompanion={setCompanion}
         onAddCenterline={(
@@ -963,8 +1035,10 @@ function LineEdit({
       <div className="pointer-events-none fixed grid h-dvh w-dvw">
         <LayerSelect
           visibleWallLayers={visibleWallLayers}
+          visibleSymbolLayers={visibleSymbolLayers}
           mapDataManager={mapDataManager}
           onVisibleWallLayersChange={setVisibleWallLayers}
+          onVisibleSymbolLayersChange={setVisibleSymbolLayers}
         />
         <Tools
           onClip={() => {

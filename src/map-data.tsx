@@ -196,22 +196,14 @@ export class CadSymbolLayer {
    * Entry to be inserted into the SVG defs section.
    * Referenced by actual instances via <use> elements.
    */
-  renderSvgDefEntry(): JSX.Element {
+  renderSvgDefEntry(): JSX.Element[] {
     const [parts] = CadSymbolLayer.renderGeometry(this.cadBlockDef.rendering);
     const partsDom = parts.map((elem, idx) => (
       // eslint-disable-next-line @eslint-react/no-array-index-key
       <Fragment key={idx}>{elem}</Fragment>
     ));
 
-    return (
-      <g
-        className="fill-transparent stroke-black stroke-1 **:[vector-effect:non-scaling-stroke]"
-        id={`symbol-cad-${this.layerName}`}
-        key={`symbol-cad-${this.layerName}`}
-      >
-        {partsDom}
-      </g>
-    );
+    return partsDom;
   }
 
   /**
@@ -736,6 +728,10 @@ export class MapDataManager {
 
   getAvailableWallLayers(): string[] {
     return this.sourceWalls.map((wallLayer) => wallLayer.layerName);
+  }
+
+  getAvailableSymbolLayers(): string[] {
+    return this.symbolsCad.map((symbolLayer) => symbolLayer.getLayerName());
   }
 
   private applyOperation(mapOperation: MapOperation): MapDataManager {
