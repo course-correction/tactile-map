@@ -60,11 +60,13 @@ function Tools({
   onSurfaceCenterline,
   onHelperline,
   onSnapEnds,
+  onNext,
 }: {
   onClip: () => void;
   onSurfaceCenterline: () => void;
   onHelperline: () => void;
   onSnapEnds: () => void;
+  onNext: () => void;
 }) {
   return (
     <div className="group pointer-events-auto fixed -right-px -bottom-px -left-px border border-gray-500 bg-white/50 p-5 backdrop-blur-[1px] transition duration-350 ease-out hover:backdrop-blur-[3px]">
@@ -73,6 +75,7 @@ function Tools({
         <Button onClick={onSurfaceCenterline}>Surface to Centerline</Button>
         <Button onClick={onHelperline}>Add Helperline</Button>
         <Button onClick={onSnapEnds}>Snap ends</Button>
+        <Button onClick={onNext}>Next</Button>
       </div>
     </div>
   );
@@ -975,6 +978,7 @@ function LineEdit({
   onClipResult,
   onAddHelpline,
   onSnapEnds,
+  onDone,
 }: {
   mapDataManager: MapDataManager;
   onAddCenterline: (
@@ -984,6 +988,7 @@ function LineEdit({
   onClipResult: (clipPoly: Poly) => void;
   onAddHelpline: (helpline: [Point, Point]) => void;
   onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
+  onDone: () => void;
 }) {
   const [activeTool, setActiveTool] = useState<SelectedTool>(SelectedTool.None);
   const [visibleWallLayers, setVisibleWallLayers] = useState<string[]>(
@@ -1053,6 +1058,7 @@ function LineEdit({
           onSnapEnds={() => {
             setActiveToolWrapper(SelectedTool.SnapEnds);
           }}
+          onNext={onDone}
         />
         {companion && <ToolCompanion companion={companion} />}
       </div>
@@ -1110,6 +1116,10 @@ export function App() {
           }}
           onSnapEnds={(update) => {
             setMapDataManager(mapDataManager.applySnapUpdate(update));
+          }}
+          onDone={() => {
+            const result = mapDataManager.applyLineEditCleanup();
+            setMapDataManager(result);
           }}
         />
       )}

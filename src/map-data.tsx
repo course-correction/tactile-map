@@ -14,6 +14,7 @@ import {
   snapLineEndsToEdges,
 } from "./geometry";
 import * as d3 from "d3";
+import * as symbols from "./symbols/index";
 
 interface CadJsonBlock {
   rotation: number;
@@ -97,8 +98,73 @@ interface WallLayer {
   segments: PolyWithId[];
 }
 
-export class CadSymbolLayer {
+export abstract class SymbolLayer {
   private layerName: string;
+
+  constructor(layerName: string) {
+    this.layerName = layerName;
+  }
+
+  getLayerName(): string {
+    return this.layerName;
+  }
+
+  abstract filter(predicate: (location: Point) => boolean): SymbolLayer | null;
+  abstract renderSvgDefEntry(): JSX.Element[];
+  abstract renderSymbols(): JSX.Element[];
+}
+
+export class NativeSymbolLayer extends SymbolLayer {
+  private locations: [Point, number][]; // x, y, rotation
+
+  constructor(layerName: string, locations: [Point, number][]) {
+    super(layerName);
+    this.locations = locations;
+  }
+
+  filter(predicate: (location: Point) => boolean): SymbolLayer | null {
+    const filteredLocations = this.locations.filter(([center]) =>
+      predicate(center),
+    );
+
+    if (filteredLocations.length == 0) {
+      return null;
+    }
+
+    return new NativeSymbolLayer(this.getLayerName(), filteredLocations);
+  }
+
+  renderSvgDefEntry(): JSX.Element[] {
+    switch (this.getLayerName()) {
+      case "WC":
+        // eslint-disable-next-line @eslint-react/no-missing-key
+        return [<symbols.WC />];
+      default:
+        throw new Error(
+          `Unsupported native symbol layer: ${this.getLayerName()}`,
+        );
+    }
+  }
+  renderSymbols(): JSX.Element[] {
+    return this.locations.map((loc, idx) => {
+      const [center, rotation] = loc;
+
+      const rotateTransform = `rotate(${rotation.toString()}, ${center.x.toString()}, ${center.y.toString()})`;
+
+      return (
+        <use
+          key={`symbol-native-instance-${this.getLayerName()}-${idx.toString()}-${center.x.toString()}-${center.y.toString()}`}
+          href={`#symbol-native-cad-${this.getLayerName()}`}
+          x={center.x}
+          y={center.y}
+          transform={rotateTransform}
+        />
+      );
+    });
+  }
+}
+
+export class CadSymbolLayer extends SymbolLayer {
   private cadBlockDef: CadJsonBlockDef;
   private locations: [Point, number, number[][]][]; // x, y, rotation, matrix
   private box: Point[];
@@ -120,7 +186,7 @@ export class CadSymbolLayer {
     locations: [Point, number, number[][]][],
     box: Point[],
   ) {
-    this.layerName = layerName;
+    super(layerName);
     this.cadBlockDef = cadBlockDef;
     this.locations = locations;
     this.box = box;
@@ -171,10 +237,6 @@ export class CadSymbolLayer {
     return new CadSymbolLayer(layerName, cadBlockDef, locationsCombined, box);
   }
 
-  getLayerName(): string {
-    return this.layerName;
-  }
-
   filter(predicate: (location: Point) => boolean): CadSymbolLayer | null {
     const filteredLocations = this.locations.filter(([center, ,]) =>
       predicate(center),
@@ -217,8 +279,8 @@ export class CadSymbolLayer {
 
       return (
         <use
-          key={`symbol-instance-${this.layerName}-${idx.toString()}-${center.x.toString()}-${center.y.toString()}`}
-          href={`#symbol-cad-${this.layerName}`}
+          key={`symbol-instance-${this.getLayerName()}-${idx.toString()}-${center.x.toString()}-${center.y.toString()}`}
+          href={`#symbol-cad-${this.getLayerName()}`}
           transform={svgMatrix}
         />
       );
@@ -587,16 +649,79 @@ class SnapEndsOperation extends MapOperation {
   }
 }
 
+class LineEditCleanupOperation extends MapOperation {
+  private wallLayers: string[];
+  private symbolLayers: [string, string][];
+
+  constructor(
+    selectedWallLayers: string[],
+    selectedSymbolLayers: [string, string][],
+  ) {
+    super();
+    this.wallLayers = selectedWallLayers;
+    this.symbolLayers = selectedSymbolLayers;
+  }
+
+  do(
+    sourceWalls: WallLayer[],
+    symbolsCad: CadSymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] } {
+    // filter walls
+    const wallsLayerFiltered = sourceWalls.filter((wallLayer) =>
+      this.wallLayers.includes(wallLayer.layerName),
+    );
+    // filter symbols
+    const symbolsFiltered = symbolsCad.filter((symbolLayer) =>
+      this.symbolLayers
+        .map((layerTuple) => layerTuple[0])
+        .includes(symbolLayer.getLayerName()),
+    );
+
+    const maxY = wallsLayerFiltered.reduce((acc, wallLayer) => {
+      for (const segment of wallLayer.segments) {
+        for (const point of segment.points) {
+          acc = Math.max(acc, point.y);
+        }
+      }
+      return acc;
+    }, -Infinity);
+
+    const wallsYFlipped = wallsLayerFiltered.map((wallLayer) => {
+      return {
+        layerName: wallLayer.layerName,
+        segments: wallLayer.segments.map((segment) => {
+          return {
+            id: segment.id,
+            closed: segment.closed,
+            points: segment.points.map((point) => {
+              return { x: point.x, y: maxY - point.y };
+            }),
+          };
+        }),
+      };
+    });
+
+    return { sourceWalls: wallsYFlipped, symbolsCad: symbolsFiltered };
+  }
+}
+
 /**
  * Holds map data and provides methods for non destructive modification.
  */
 export class MapDataManager {
   sourceWalls: WallLayer[];
-  symbolsCad: CadSymbolLayer[] = [];
+  symbols: CadSymbolLayer[];
+  isCad: boolean;
 
-  constructor(sourceWalls: WallLayer[], symbolsCad: CadSymbolLayer[]) {
+  constructor(sourceWalls: WallLayer[], symbolsCad: CadSymbolLayer[]);
+  constructor(
+    sourceWalls: WallLayer[],
+    symbolsCad: CadSymbolLayer[],
+    isCad?: boolean,
+  ) {
+    this.isCad = isCad ?? true;
     this.sourceWalls = sourceWalls;
-    this.symbolsCad = symbolsCad;
+    this.symbols = symbolsCad;
   }
 
   static fromDxfApiJson(json: unknown) {
@@ -685,7 +810,7 @@ export class MapDataManager {
   }
 
   renderSymbols(): CadSymbolLayer[] {
-    return this.symbolsCad;
+    return this.symbols;
   }
 
   getWallSnapSuggestions(
@@ -731,11 +856,11 @@ export class MapDataManager {
   }
 
   getAvailableSymbolLayers(): string[] {
-    return this.symbolsCad.map((symbolLayer) => symbolLayer.getLayerName());
+    return this.symbols.map((symbolLayer) => symbolLayer.getLayerName());
   }
 
   private applyOperation(mapOperation: MapOperation): MapDataManager {
-    const res = mapOperation.do(this.sourceWalls, this.symbolsCad);
+    const res = mapOperation.do(this.sourceWalls, this.symbols);
     return new MapDataManager(res.sourceWalls, res.symbolsCad);
   }
 
@@ -764,6 +889,17 @@ export class MapDataManager {
     }[],
   ): MapDataManager {
     const op = new SnapEndsOperation(update);
+    return this.applyOperation(op);
+  }
+
+  applyLineEditCleanup(
+    selectedWallLayers: string[],
+    selectedSymbolLayers: string[],
+  ): MapDataManager {
+    const op = new LineEditCleanupOperation(
+      selectedWallLayers,
+      selectedSymbolLayers,
+    );
     return this.applyOperation(op);
   }
 }
