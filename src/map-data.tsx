@@ -69,11 +69,17 @@ interface CadJsonRenderingPartFilledPaths {
   geometry: SvgPathCommand[][];
 }
 
+interface CadJsonRenderingPartFilledPolygon {
+  type: "filled-polygon";
+  geometry: [number, number][];
+}
+
 type CadJsonRenderingPart =
   | CadJsonRenderingPartPoint
   | CadJsonRenderingPartLines
   | CadJsonRenderingPartPath
-  | CadJsonRenderingPartFilledPaths;
+  | CadJsonRenderingPartFilledPaths
+  | CadJsonRenderingPartFilledPolygon;
 
 export interface CadJsonBlockDef {
   base_point: [number, number, number];
@@ -94,29 +100,75 @@ interface WallLayer {
 export class CadSymbolLayer {
   private layerName: string;
   private cadBlockDef: CadJsonBlockDef;
-  private locations: [number, number, number][]; // x, y, rotation
+  private locations: [Point, number, number[][]][]; // x, y, rotation, matrix
   private box: Point[];
-  private locationsMatrix: number[][][];
+
+  private static transformPoint(p: Point, matrix: number[][]): Point {
+    const vec = [p.x, p.y, 1];
+    const newX =
+      matrix[0][0] * vec[0] + matrix[0][1] * vec[1] + matrix[0][2] * vec[2];
+    const newY =
+      matrix[1][0] * vec[0] + matrix[1][1] * vec[1] + matrix[1][2] * vec[2];
+    const w =
+      matrix[2][0] * vec[0] + matrix[2][1] * vec[1] + matrix[2][2] * vec[2];
+    return { x: newX / w, y: newY / w };
+  }
 
   constructor(
     layerName: string,
     cadBlockDef: CadJsonBlockDef,
-    locations: [number, number, number][],
-    locationsMatrix: number[][][],
+    locations: [Point, number, number[][]][],
+    box: Point[],
   ) {
     this.layerName = layerName;
     this.cadBlockDef = cadBlockDef;
+    this.locations = locations;
+    this.box = box;
+  }
 
-    const [, minX, maxX, minY, maxY] = this.renderGeometry();
-    this.box = [
+  static fromApi(
+    layerName: string,
+    cadBlockDef: CadJsonBlockDef,
+    locations: [number, number, number][],
+    locationsMatrix: number[][][],
+  ): CadSymbolLayer {
+    const [, minX, maxX, minY, maxY] = CadSymbolLayer.renderGeometry(
+      cadBlockDef.rendering,
+    );
+    const center: Point = {
+      x: (minX + maxX) / 2,
+      y: (minY + maxY) / 2,
+    };
+    const box = [
       { x: minX, y: minY },
       { x: maxX, y: minY },
       { x: maxX, y: maxY },
       { x: minX, y: maxY },
     ];
 
-    this.locations = locations
-    this.locationsMatrix = locationsMatrix;
+    if (!isFinite(center.x) || !isFinite(center.y)) {
+      console.warn(
+        "Non-finite center for CAD symbol block",
+        layerName,
+        cadBlockDef,
+        minX,
+        maxX,
+        minY,
+        maxY,
+      );
+    }
+
+    const locationsCombined: [Point, number, number[][]][] = locations.map(
+      (loc, idx) => {
+        return [
+          CadSymbolLayer.transformPoint(center, locationsMatrix[idx]),
+          loc[2],
+          locationsMatrix[idx],
+        ];
+      },
+    );
+
+    return new CadSymbolLayer(layerName, cadBlockDef, locationsCombined, box);
   }
 
   getLayerName(): string {
@@ -124,15 +176,16 @@ export class CadSymbolLayer {
   }
 
   filter(predicate: (location: Point) => boolean): CadSymbolLayer | null {
-    const filteredIdx = this.locations.map((loc, idx) => {return {loc, idx};}).filter((v) => {
-      const point: Point = { x: v.loc[0], y: v.loc[1] };
-      return predicate(point);
-    }).map((v) => v.idx);
-    
-    const filteredLocations: [number, number, number][] = filteredIdx.map((idx) => this.locations[idx]);
-    const filteredLocationsMatrix: number[][][] = filteredIdx.map((idx) => this.locationsMatrix[idx]);  
+    const filteredIdx = this.locations
+      .map((loc, idx) => {
+        return { loc, idx };
+      })
+      .filter((v) => {
+        return predicate(v.loc[0]);
+      })
+      .map((v) => v.idx);
 
-
+    const filteredLocations = filteredIdx.map((idx) => this.locations[idx]);
 
     if (filteredLocations.length === 0) {
       return null;
@@ -141,7 +194,7 @@ export class CadSymbolLayer {
         this.layerName,
         this.cadBlockDef,
         filteredLocations,
-        filteredLocationsMatrix,        
+        this.box,
       );
     }
   }
@@ -151,7 +204,7 @@ export class CadSymbolLayer {
    * Referenced by actual instances via <use> elements.
    */
   renderSvgDefEntry(): JSX.Element {
-    const [parts] = this.renderGeometry();
+    const [parts] = CadSymbolLayer.renderGeometry(this.cadBlockDef.rendering);
     const partsDom = parts.map((elem, idx) => (
       // eslint-disable-next-line @eslint-react/no-array-index-key
       <Fragment key={idx}>{elem}</Fragment>
@@ -173,68 +226,24 @@ export class CadSymbolLayer {
    */
   renderSymbols(): JSX.Element[] {
     return this.locations.map((loc, idx) => {
-      const [x, y, rotation] = loc;
-      //const translate = `translate(${x.toString()} ${y.toString()})`;
-      //const rotate = `rotate(${rotation.toString()} ${x.toString()} ${y.toString()})`;
-      //const transform = `${rotate}`;
+      const [center, rotation, matrix] = loc;
 
-      // point transform from matrix
-      function applyMatrixToPoint(x: number, y: number, matrix: number[][]): {x: number, y: number} {
-        const vec = [x, y, 1];
-        const newX =
-          matrix[0][0] * vec[0] + matrix[0][1] * vec[1] + matrix[0][2] * vec[2];
-        const newY =
-          matrix[1][0] * vec[0] + matrix[1][1] * vec[1] + matrix[1][2] * vec[2];
-        const w =
-          matrix[2][0] * vec[0] + matrix[2][1] * vec[1] + matrix[2][2] * vec[2];
-        return { x: newX / w, y: newY / w };
-      }
-
-      const matrix = this.locationsMatrix[idx];
-
-      const dotX = x;;
-      const dotY = y;
-
-      
-      
-      // eslint-disable-next-line prefer-const
-      let corners = this.box.map((corner) => {
-        return applyMatrixToPoint(corner.x, corner.y, matrix);
-      })
-
-      
-
-      const rectPath = d3.path();
-      rectPath.moveTo(corners[0].x, corners[0].y);
-      rectPath.lineTo(corners[1].x, corners[1].y);
-      rectPath.lineTo(corners[2].x, corners[2].y);
-      rectPath.lineTo(corners[3].x, corners[3].y);
-      rectPath.closePath();
+      const svgMatrix = `matrix(${matrix[0][0]} ${matrix[1][0]} ${matrix[0][1]} ${matrix[1][1]} ${matrix[0][2]} ${matrix[1][2]})`;
 
       return (
         <Fragment key={`osymbol-instance-${this.layerName}-${idx.toString()}`}>
-          <path
-            key={`symbol-instance-${this.layerName}-${idx.toString()}`}
-            id={`symbol-instance-${this.layerName}-${idx.toString()}-${x.toString()}-${y.toString()}-${rotation.toString()}`}
+          <use
+            key={`symbol-instance-use-${this.layerName}-${idx.toString()}`}
+            id={`symbol-instance-use-${this.layerName}-${idx.toString()}-${center.x.toString()}-${center.y.toString()}-${rotation.toString()}`}
             href={`#symbol-cad-${this.layerName}`}
-            //transform={transform}
-            //className="[transform-box:fill-box]"
-            strokeLinecap="round"
-            fill="none"
-            d={`M ${dotX.toString()} ${dotY.toString()} L ${dotX.toString()} ${dotY.toString()}`}
-            className="stroke-black stroke-10 [vector-effect:non-scaling-stroke]"
+            transform={svgMatrix}
           />
-          <path
-            d={rectPath.toString()}
-            className="fill-none stroke-1 stroke-black [vector-effect:non-scaling-stroke]"
-          />
-
         </Fragment>
       );
     });
   }
 
-  private renderCadPoint(
+  private static renderCadPoint(
     part: CadJsonRenderingPartPoint,
   ): [JSX.Element, number, number, number, number] {
     return [
@@ -247,7 +256,7 @@ export class CadSymbolLayer {
     ];
   }
 
-  private renderCadLines(
+  private static renderCadLines(
     part: CadJsonRenderingPartLines,
   ): [JSX.Element, number, number, number, number] {
     const linesArray = Array.isArray(part.geometry[0])
@@ -286,7 +295,7 @@ export class CadSymbolLayer {
     ];
   }
 
-  private renderCadPath(
+  private static renderCadPath(
     part: CadJsonRenderingPartPath,
   ): [JSX.Element, number, number, number, number] {
     const pathData = part.geometry
@@ -318,7 +327,7 @@ export class CadSymbolLayer {
     return [<path d={pathData} />, minX, maxX, minY, maxY];
   }
 
-  private renderFilledPaths(
+  private static renderFilledPaths(
     part: CadJsonRenderingPartFilledPaths,
   ): [JSX.Element, number, number, number, number] {
     let minX = Infinity;
@@ -362,7 +371,45 @@ export class CadSymbolLayer {
     ];
   }
 
-  private renderGeometry(): [JSX.Element[], number, number, number, number] {
+  private static renderFilledPolygon(
+    part: CadJsonRenderingPartFilledPolygon,
+  ): [JSX.Element, number, number, number, number] {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let minY = Infinity;
+    for (const point of part.geometry) {
+      const x = point[0];
+      const y = point[1];
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+
+    const pathData = d3.path();
+    part.geometry.forEach((point, idx) => {
+      if (idx === 0) {
+        pathData.moveTo(point[0], point[1]);
+      } else {
+        pathData.lineTo(point[0], point[1]);
+      }
+    });
+    pathData.closePath();
+
+    return [
+      // eslint-disable-next-line @eslint-react/no-missing-key
+      <path d={pathData.toString()} />,
+      minX,
+      maxX,
+      minY,
+      maxY,
+    ];
+  }
+
+  private static renderGeometry(
+    parts: CadJsonRenderingPart[],
+  ): [JSX.Element[], number, number, number, number] {
     let [totalMinX, totalMaxX, totalMinY, totalMaxY] = [
       Infinity,
       -Infinity,
@@ -370,7 +417,7 @@ export class CadSymbolLayer {
       -Infinity,
     ];
     const elements: JSX.Element[] = [];
-    for (const part of this.cadBlockDef.rendering) {
+    for (const part of parts) {
       let elem: JSX.Element,
         minX: number,
         maxX: number,
@@ -378,17 +425,24 @@ export class CadSymbolLayer {
         maxY: number;
       switch (part.type) {
         case "point":
-          [elem, minX, maxX, minY, maxY] = this.renderCadPoint(part);
+          [elem, minX, maxX, minY, maxY] = CadSymbolLayer.renderCadPoint(part);
           break;
         case "lines":
-          [elem, minX, maxX, minY, maxY] = this.renderCadLines(part);
+          [elem, minX, maxX, minY, maxY] = CadSymbolLayer.renderCadLines(part);
           break;
         case "path":
-          [elem, minX, maxX, minY, maxY] = this.renderCadPath(part);
+          [elem, minX, maxX, minY, maxY] = CadSymbolLayer.renderCadPath(part);
           break;
         case "filled-paths":
-          [elem, minX, maxX, minY, maxY] = this.renderFilledPaths(part);
+          [elem, minX, maxX, minY, maxY] =
+            CadSymbolLayer.renderFilledPaths(part);
           break;
+        case "filled-polygon":
+          [elem, minX, maxX, minY, maxY] =
+            CadSymbolLayer.renderFilledPolygon(part);
+          break;
+        default:
+          throw new Error(`Unsupported CAD rendering part type: ${part.type}`);
       }
 
       elements.push(elem);
@@ -605,18 +659,21 @@ export class MapDataManager {
           return [block.location[0], block.location[1], block.rotation];
         },
       );
-      const locationsMatrix: number[][][] = blockInstances.map(
-        (block) => {
-          // Convert 2d matrix from linear array to 2d array
-          const m = block.matrix;
-          return [
-            [m[0], m[3], m[6]],
-            [m[1], m[4], m[7]],
-            [m[2], m[5], m[8]],
-          ];
-        },
+      const locationsMatrix: number[][][] = blockInstances.map((block) => {
+        // Convert 2d matrix from linear array to 2d array
+        const m = block.matrix;
+        return [
+          [m[0], m[3], m[6]],
+          [m[1], m[4], m[7]],
+          [m[2], m[5], m[8]],
+        ];
+      });
+      const symbolLayer = CadSymbolLayer.fromApi(
+        blockName,
+        blockDef,
+        locations,
+        locationsMatrix,
       );
-      const symbolLayer = new CadSymbolLayer(blockName, blockDef, locations, locationsMatrix);
       symbolsCad.push(symbolLayer);
     }
 

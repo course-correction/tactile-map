@@ -701,8 +701,6 @@ function CadSvg({
     const initialScale =
       Math.min(width / contentBBox.width, height / contentBBox.height) * 0.75;
 
-    console.log(contentBBox, translateExtent, width, height);
-
     const zoomBehavior = d3
       .zoom()
       .translateExtent(translateExtent)
