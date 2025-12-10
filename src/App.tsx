@@ -11,7 +11,7 @@ import {
 import * as d3 from "d3";
 import * as modD3Axis from "./mod-d3-axis";
 import { Line, Point, PointSet, Poly } from "./geometry";
-import { MapDataManager } from "./map-data";
+import { MapDataManager, MapOperation, RemoveLayerOperation } from "./map-data";
 
 function OpenCad({ onFileSelected }: { onFileSelected: (f: File) => void }) {
   function handleFileInputchange(event: ChangeEvent<HTMLInputElement>): void {
@@ -102,12 +102,14 @@ function LayerSelect({
   mapDataManager,
   onVisibleWallLayersChange,
   onVisibleSymbolLayersChange,
+  onDeleteInactiveLayers,
 }: {
   visibleWallLayers: string[];
   visibleSymbolLayers: string[];
   mapDataManager: MapDataManager;
   onVisibleWallLayersChange: (visibleWallLayers: string[]) => void;
   onVisibleSymbolLayersChange: (visibleSymbolLayers: string[]) => void;
+  onDeleteInactiveLayers: () => void;
 }) {
   return (
     <div className="pointer-events-auto fixed -top-px -left-px space-y-3 rounded-br-3xl border border-gray-500 bg-white/80 p-5 backdrop-blur-[3px] transition duration-350 ease-out hover:backdrop-blur-[5px]">
@@ -171,6 +173,13 @@ function LayerSelect({
           );
         })}
       </fieldset>
+      <Button
+        onClick={() => {
+          onDeleteInactiveLayers();
+        }}
+      >
+        Delete Inactive
+      </Button>
     </div>
   );
 }
@@ -978,6 +987,7 @@ function LineEdit({
   onClipResult,
   onAddHelpline,
   onSnapEnds,
+  onEditOperation,
   onDone,
 }: {
   mapDataManager: MapDataManager;
@@ -988,6 +998,7 @@ function LineEdit({
   onClipResult: (clipPoly: Poly) => void;
   onAddHelpline: (helpline: [Point, Point]) => void;
   onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
+  onEditOperation: (op: MapOperation) => void;
   onDone: () => void;
 }) {
   const [activeTool, setActiveTool] = useState<SelectedTool>(SelectedTool.None);
@@ -1044,6 +1055,19 @@ function LineEdit({
           mapDataManager={mapDataManager}
           onVisibleWallLayersChange={setVisibleWallLayers}
           onVisibleSymbolLayersChange={setVisibleSymbolLayers}
+          onDeleteInactiveLayers={() => {
+            const wallLayerNames = mapDataManager
+              .getAvailableWallLayers()
+              .filter((layer) => !visibleWallLayers.includes(layer));
+            const symbolLayerNames = mapDataManager
+              .getAvailableSymbolLayers()
+              .filter((layer) => !visibleSymbolLayers.includes(layer));
+            const op = new RemoveLayerOperation(
+              wallLayerNames,
+              symbolLayerNames,
+            );
+            onEditOperation(op);
+          }}
         />
         <Tools
           onClip={() => {
@@ -1116,6 +1140,9 @@ export function App() {
           }}
           onSnapEnds={(update) => {
             setMapDataManager(mapDataManager.applySnapUpdate(update));
+          }}
+          onEditOperation={(op) => {
+            setMapDataManager(mapDataManager.applyOperation(op));
           }}
           onDone={() => {
             const result = mapDataManager.applyLineEditCleanup();

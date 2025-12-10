@@ -112,6 +112,7 @@ export abstract class SymbolLayer {
   abstract filter(predicate: (location: Point) => boolean): SymbolLayer | null;
   abstract renderSvgDefEntry(): JSX.Element[];
   abstract renderSymbols(): JSX.Element[];
+  abstract getPositions(): { pos: Point; rotation: number }[];
 }
 
 export class NativeSymbolLayer extends SymbolLayer {
@@ -160,6 +161,12 @@ export class NativeSymbolLayer extends SymbolLayer {
           transform={rotateTransform}
         />
       );
+    });
+  }
+
+  getPositions(): { pos: Point; rotation: number }[] {
+    return this.locations.map(([pos, rotation]) => {
+      return { pos, rotation };
     });
   }
 }
@@ -247,7 +254,7 @@ export class CadSymbolLayer extends SymbolLayer {
     }
 
     return new CadSymbolLayer(
-      this.layerName,
+      this.getLayerName(),
       this.cadBlockDef,
       filteredLocations,
       this.box,
@@ -273,7 +280,7 @@ export class CadSymbolLayer extends SymbolLayer {
    */
   renderSymbols(): JSX.Element[] {
     return this.locations.map((loc, idx) => {
-      const [center, rotation, matrix] = loc;
+      const [center, , matrix] = loc;
 
       const svgMatrix = `matrix(${matrix[0][0].toString()} ${matrix[1][0].toString()} ${matrix[0][1].toString()} ${matrix[1][1].toString()} ${matrix[0][2].toString()} ${matrix[1][2].toString()})`;
 
@@ -284,6 +291,12 @@ export class CadSymbolLayer extends SymbolLayer {
           transform={svgMatrix}
         />
       );
+    });
+  }
+
+  getPositions(): { pos: Point; rotation: number }[] {
+    return this.locations.map(([pos, rotation]) => {
+      return { pos, rotation };
     });
   }
 
@@ -500,11 +513,11 @@ export class CadSymbolLayer extends SymbolLayer {
   }
 }
 
-abstract class MapOperation {
+export abstract class MapOperation {
   abstract do(
     sourceWalls: WallLayer[],
-    symbolsCad: CadSymbolLayer[],
-  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] };
+    symbolsCad: SymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] };
   undo() {
     // Maybe we can just store the diff from the do operation and apply it here
     // TODO: Check where shallow copies need to be replaced
@@ -516,7 +529,7 @@ abstract class MapOperation {
   }
 }
 
-class ClipOperation extends MapOperation {
+export class ClipOperation extends MapOperation {
   private clipPoly: Poly;
 
   constructor(clipPoly: Poly) {
@@ -526,8 +539,8 @@ class ClipOperation extends MapOperation {
 
   do(
     sourceWalls: WallLayer[],
-    symbolsCad: CadSymbolLayer[],
-  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] } {
+    symbolsCad: SymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] } {
     const newSourceWalls = sourceWalls
       .map((wall) => {
         return {
@@ -555,7 +568,7 @@ class ClipOperation extends MapOperation {
   }
 }
 
-class AddHelplineOperation extends MapOperation {
+export class AddHelplineOperation extends MapOperation {
   private helpline: [Point, Point];
 
   constructor(helpline: [Point, Point]) {
@@ -565,8 +578,8 @@ class AddHelplineOperation extends MapOperation {
 
   do(
     sourceWalls: WallLayer[],
-    symbolsCad: CadSymbolLayer[],
-  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] } {
+    symbolsCad: SymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] } {
     let targetLayer = sourceWalls.find((wall) => wall.layerName == "Helplines");
     if (targetLayer == undefined) {
       targetLayer = { layerName: "Helplines", segments: [] };
@@ -583,7 +596,7 @@ class AddHelplineOperation extends MapOperation {
   }
 }
 
-class AddCenterlineOperation extends MapOperation {
+export class AddCenterlineOperation extends MapOperation {
   private centerline: { centerline: Line; sourceEdges: Line[] }[];
   private face: Poly;
 
@@ -598,8 +611,8 @@ class AddCenterlineOperation extends MapOperation {
 
   do(
     sourceWalls: WallLayer[],
-    symbolsCad: CadSymbolLayer[],
-  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] } {
+    symbolsCad: SymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] } {
     for (const layer of sourceWalls) {
       layer.segments = layer.segments.map((segment) => {
         return {
@@ -616,7 +629,7 @@ class AddCenterlineOperation extends MapOperation {
   }
 }
 
-class SnapEndsOperation extends MapOperation {
+export class SnapEndsOperation extends MapOperation {
   private update: { wallId: number; newPoints: Point[] }[];
 
   constructor(update: { wallId: number; newPoints: Point[] }[]) {
@@ -626,8 +639,8 @@ class SnapEndsOperation extends MapOperation {
 
   do(
     sourceWalls: WallLayer[],
-    symbolsCad: CadSymbolLayer[],
-  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] } {
+    symbolsCad: SymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] } {
     for (const layer of sourceWalls) {
       layer.segments = layer.segments.map((segment) => {
         const updateForSegment = this.update.find(
@@ -649,35 +662,12 @@ class SnapEndsOperation extends MapOperation {
   }
 }
 
-class LineEditCleanupOperation extends MapOperation {
-  private wallLayers: string[];
-  private symbolLayers: [string, string][];
-
-  constructor(
-    selectedWallLayers: string[],
-    selectedSymbolLayers: [string, string][],
-  ) {
-    super();
-    this.wallLayers = selectedWallLayers;
-    this.symbolLayers = selectedSymbolLayers;
-  }
-
+export class LineEditCleanupOperation extends MapOperation {
   do(
     sourceWalls: WallLayer[],
-    symbolsCad: CadSymbolLayer[],
-  ): { sourceWalls: WallLayer[]; symbolsCad: CadSymbolLayer[] } {
-    // filter walls
-    const wallsLayerFiltered = sourceWalls.filter((wallLayer) =>
-      this.wallLayers.includes(wallLayer.layerName),
-    );
-    // filter symbols
-    const symbolsFiltered = symbolsCad.filter((symbolLayer) =>
-      this.symbolLayers
-        .map((layerTuple) => layerTuple[0])
-        .includes(symbolLayer.getLayerName()),
-    );
-
-    const maxY = wallsLayerFiltered.reduce((acc, wallLayer) => {
+    symbolsCad: SymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] } {
+    const maxY = sourceWalls.reduce((acc, wallLayer) => {
       for (const segment of wallLayer.segments) {
         for (const point of segment.points) {
           acc = Math.max(acc, point.y);
@@ -686,7 +676,9 @@ class LineEditCleanupOperation extends MapOperation {
       return acc;
     }, -Infinity);
 
-    const wallsYFlipped = wallsLayerFiltered.map((wallLayer) => {
+    const cadSymbolLayers = symbolsCad as CadSymbolLayer[];
+
+    const wallsYFlipped = sourceWalls.map((wallLayer) => {
       return {
         layerName: wallLayer.layerName,
         segments: wallLayer.segments.map((segment) => {
@@ -701,7 +693,60 @@ class LineEditCleanupOperation extends MapOperation {
       };
     });
 
-    return { sourceWalls: wallsYFlipped, symbolsCad: symbolsFiltered };
+    const symbolsFilteredFlipped: NativeSymbolLayer[] = cadSymbolLayers.map(
+      (symbolLayer) => {
+        let newLayerName = "";
+        switch (symbolLayer.getLayerName()) {
+          case "WC1_45_65":
+            newLayerName = "WC";
+            break;
+          case "URI_35-5_40":
+            newLayerName = "Urinal";
+            break;
+          case "WB1_50_45":
+            newLayerName = "Sink";
+            break;
+          default:
+            throw new Error(
+              `Unsupported CAD symbol layer name: ${symbolLayer.getLayerName()}`,
+            );
+        }
+
+        return new NativeSymbolLayer(
+          newLayerName,
+          symbolLayer.getPositions().map(({ pos, rotation }) => {
+            return [{ x: pos.x, y: maxY - pos.y }, rotation];
+          }),
+        );
+      },
+    );
+
+    return { sourceWalls: wallsYFlipped, symbolsCad: symbolsFilteredFlipped };
+  }
+}
+
+export class RemoveLayerOperation extends MapOperation {
+  private wallLayerNames: string[];
+  private symbolLayerNames: string[];
+
+  constructor(wallLayerNames: string[], symbolLayerNames: string[]) {
+    super();
+    this.wallLayerNames = wallLayerNames;
+    this.symbolLayerNames = symbolLayerNames;
+  }
+
+  do(
+    sourceWalls: WallLayer[],
+    symbolsCad: SymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] } {
+    const newSourceWalls = sourceWalls.filter(
+      (wall) => !this.wallLayerNames.includes(wall.layerName),
+    );
+    const newSymbolsCad = symbolsCad.filter(
+      (symbolLayer) =>
+        !this.symbolLayerNames.includes(symbolLayer.getLayerName()),
+    );
+    return { sourceWalls: newSourceWalls, symbolsCad: newSymbolsCad };
   }
 }
 
@@ -710,13 +755,13 @@ class LineEditCleanupOperation extends MapOperation {
  */
 export class MapDataManager {
   sourceWalls: WallLayer[];
-  symbols: CadSymbolLayer[];
+  symbols: SymbolLayer[];
   isCad: boolean;
 
-  constructor(sourceWalls: WallLayer[], symbolsCad: CadSymbolLayer[]);
+  constructor(sourceWalls: WallLayer[], symbolsCad: SymbolLayer[]);
   constructor(
     sourceWalls: WallLayer[],
-    symbolsCad: CadSymbolLayer[],
+    symbolsCad: SymbolLayer[],
     isCad?: boolean,
   ) {
     this.isCad = isCad ?? true;
@@ -809,7 +854,7 @@ export class MapDataManager {
     return result;
   }
 
-  renderSymbols(): CadSymbolLayer[] {
+  renderSymbols(): SymbolLayer[] {
     return this.symbols;
   }
 
@@ -859,7 +904,7 @@ export class MapDataManager {
     return this.symbols.map((symbolLayer) => symbolLayer.getLayerName());
   }
 
-  private applyOperation(mapOperation: MapOperation): MapDataManager {
+  applyOperation(mapOperation: MapOperation): MapDataManager {
     const res = mapOperation.do(this.sourceWalls, this.symbols);
     return new MapDataManager(res.sourceWalls, res.symbolsCad);
   }
@@ -892,14 +937,8 @@ export class MapDataManager {
     return this.applyOperation(op);
   }
 
-  applyLineEditCleanup(
-    selectedWallLayers: string[],
-    selectedSymbolLayers: string[],
-  ): MapDataManager {
-    const op = new LineEditCleanupOperation(
-      selectedWallLayers,
-      selectedSymbolLayers,
-    );
+  applyLineEditCleanup(): MapDataManager {
+    const op = new LineEditCleanupOperation();
     return this.applyOperation(op);
   }
 }
