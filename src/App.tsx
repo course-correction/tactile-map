@@ -11,7 +11,12 @@ import {
 import * as d3 from "d3";
 import * as modD3Axis from "./mod-d3-axis";
 import { Line, Point, PointSet, Poly } from "./geometry";
-import { MapDataManager, MapOperation, RemoveLayerOperation } from "./map-data";
+import {
+  MapDataManager,
+  MapOperation,
+  RemoveLayerOperation,
+  SetEntryOperation,
+} from "./map-data";
 
 function OpenCad({ onFileSelected }: { onFileSelected: (f: File) => void }) {
   function handleFileInputchange(event: ChangeEvent<HTMLInputElement>): void {
@@ -60,12 +65,14 @@ function Tools({
   onSurfaceCenterline,
   onHelperline,
   onSnapEnds,
+  onEntrySelect,
   onNext,
 }: {
   onClip: () => void;
   onSurfaceCenterline: () => void;
   onHelperline: () => void;
   onSnapEnds: () => void;
+  onEntrySelect: () => void;
   onNext: () => void;
 }) {
   return (
@@ -75,6 +82,7 @@ function Tools({
         <Button onClick={onSurfaceCenterline}>Surface to Centerline</Button>
         <Button onClick={onHelperline}>Add Helperline</Button>
         <Button onClick={onSnapEnds}>Snap ends</Button>
+        <Button onClick={onEntrySelect}>Select Entry</Button>
         <Button onClick={onNext}>Next</Button>
       </div>
     </div>
@@ -412,7 +420,6 @@ function HelperlineTool({
 }) {
   const [firstPoint, setFirstPoint] = useState<Point | null>();
   const lineRef = useRef<SVGLineElement>(null);
-  //const polyAnchorRef = useRef<SVGCircleElement>(null);
   const selectables = useMemo(() => {
     const res = new PointSet(
       mapDataManager
@@ -480,35 +487,6 @@ function HelperlineTool({
         className="stroke-black stroke-1"
       />
       <g>{selectablesDom}</g>
-
-      {/*pathPoints?.points && (
-        <circle
-          ref={polyAnchorRef}
-          r={8}
-          cx={pathPoints.points[0].x}
-          cy={pathPoints.points[0].y}
-          className="cursor-pointer fill-gray-100 stroke-black stroke-2 hover:fill-white"
-          onClick={() => {
-            onClip({ points: pathPoints.points, closed: true });
-          }}
-          onPointerEnter={() => {
-            if (svgRef.current) {
-              // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
-              const ignore = svgRef.current as any;
-              // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-              ignore.clickLock = true;
-            }
-          }}
-          onPointerLeave={() => {
-            if (svgRef.current) {
-              // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
-              const ignore = svgRef.current as any;
-              // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-              delete ignore.clickLock;
-            }
-          }}
-        />
-      )*/}
     </g>
   );
 }
@@ -658,6 +636,90 @@ function SnapEndsTool({
   );
 }
 
+function EntrySelectTool({
+  svgRef,
+  mapDataManager,
+  selectedLayers,
+  onSelect,
+}: {
+  svgRef: RefObject<SVGSVGElement | null>;
+  mapDataManager: MapDataManager;
+  selectedLayers: string[];
+  onSelect: (line: [Point, Point]) => void;
+}) {
+  const [firstPoint, setFirstPoint] = useState<Point | null>();
+  const lineRef = useRef<SVGLineElement>(null);
+  const selectables = useMemo(() => {
+    const res = new PointSet(
+      mapDataManager
+        .renderWalls()
+        .filter((wallLayer) => selectedLayers.includes(wallLayer.layerName))
+        .flatMap((wallLayer) => wallLayer.segments)
+        .flatMap((segments) => segments.points),
+    );
+
+    if (firstPoint) {
+      res.delete(firstPoint);
+    }
+
+    return res;
+  }, [mapDataManager, selectedLayers, firstPoint]);
+
+  useEffect(() => {
+    if (!svgRef.current || !lineRef.current || !firstPoint) {
+      return;
+    }
+
+    const svg = d3.select(svgRef.current);
+    const line = d3.select(lineRef.current);
+
+    line.attr("x1", firstPoint.x).attr("y1", firstPoint.y);
+
+    svg.on("mousemove.helperlinetool", (event: PointerEvent) => {
+      // TODO: Add snap to pointer
+      const [x, y] = d3.pointer(event, lineRef.current);
+      line.attr("x2", x).attr("y2", y);
+    });
+
+    return () => {
+      svg.on("mousemove.helperlinetool", null);
+    };
+  }, [svgRef, firstPoint, lineRef]);
+
+  const selectablesDom = Array.from(selectables.values()).map((p) => {
+    return (
+      <circle
+        key={`${p.x.toString()}|${p.y.toString()}`}
+        r={0.1} // TODO: Connect to zoom translation
+        cx={p.x}
+        cy={p.y}
+        className="stroke cursor-pointer fill-white stroke-black hover:fill-black"
+        vectorEffect="non-scaling-stroke"
+        // TODO: check if parent should handle with on listener
+        onClick={() => {
+          if (!firstPoint) {
+            setFirstPoint(p);
+          } else {
+            const res: [Point, Point] = [firstPoint, p];
+            onSelect(res);
+          }
+        }}
+      />
+    );
+  });
+
+  return (
+    <g>
+      <line
+        ref={lineRef}
+        vectorEffect="non-scaling-stroke"
+        className="stroke-black stroke-1"
+      />
+      <g>{selectablesDom}</g>
+    </g>
+  );
+}
+
 function CadSvg({
   mapDataManager,
   visibleWallLayers,
@@ -668,6 +730,7 @@ function CadSvg({
   onAddHelpline,
   onAddCenterline,
   onSnapEnds,
+  onSelectEntry,
 }: {
   mapDataManager: MapDataManager;
   visibleWallLayers: string[];
@@ -681,6 +744,7 @@ function CadSvg({
     face: Poly,
   ) => void;
   onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
+  onSelectEntry: (line: [Point, Point]) => void;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const gZoomRef = useRef<SVGGElement>(null);
@@ -761,7 +825,7 @@ function CadSvg({
         g.attr("transform", t.toString());
       });
 
-    zoomBehavior.scaleTo(svg, initialScale);
+    zoomBehavior.scaleTo(svg.transition(), initialScale);
 
     svg.call(zoomBehavior);
 
@@ -797,7 +861,7 @@ function CadSvg({
       svg.on(".zoom", null);
       window.removeEventListener("resize", handleResize);
     };
-  }, []);
+  }, [mapDataManager]);
 
   const [symbolDefs, symbolInstances] = useMemo(() => {
     const symbols = mapDataManager.renderSymbols();
@@ -928,6 +992,16 @@ function CadSvg({
               }}
             />
           )}
+          {activeTool == SelectedTool.EntrySelect && (
+            <EntrySelectTool
+              svgRef={svgRef}
+              mapDataManager={mapDataManager}
+              selectedLayers={visibleWallLayers}
+              onSelect={(line: [Point, Point]) => {
+                onSelectEntry(line);
+              }}
+            />
+          )}
         </g>
       </g>
     </svg>
@@ -979,6 +1053,7 @@ enum SelectedTool {
   Centerline,
   Helperline,
   SnapEnds,
+  EntrySelect,
 }
 
 function LineEdit({
@@ -1047,6 +1122,11 @@ function LineEdit({
           onSnapEnds(update);
           setActiveToolWrapper(SelectedTool.None);
         }}
+        onSelectEntry={(line: [Point, Point]) => {
+          const op = new SetEntryOperation(line);
+          onEditOperation(op);
+          setActiveToolWrapper(SelectedTool.None);
+        }}
       />
       <div className="pointer-events-none fixed grid h-dvh w-dvw">
         <LayerSelect
@@ -1081,6 +1161,9 @@ function LineEdit({
           }}
           onSnapEnds={() => {
             setActiveToolWrapper(SelectedTool.SnapEnds);
+          }}
+          onEntrySelect={() => {
+            setActiveToolWrapper(SelectedTool.EntrySelect);
           }}
           onNext={onDone}
         />
