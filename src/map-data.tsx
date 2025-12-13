@@ -876,12 +876,17 @@ export class SetEntryOperation extends MapOperation {
       entryEnd.y - entryStart.y,
       entryEnd.x - entryStart.x,
     );
-    const cosAngle = Math.cos(-angle);
-    const sinAngle = Math.sin(-angle);
+    const cosAngle = Math.cos(angle);
+    const sinAngle = Math.sin(angle);
+
+    const center = {
+      x: (entryStart.x + entryEnd.x) / 2,
+      y: (entryStart.y + entryEnd.y) / 2,
+    };
 
     let transofrmationMatrix = [
-      [cosAngle, -sinAngle, -entryStart.x * cosAngle + entryStart.y * sinAngle],
-      [sinAngle, cosAngle, -entryStart.x * sinAngle - entryStart.y * cosAngle],
+      [cosAngle, -sinAngle, 0],
+      [sinAngle, cosAngle, 0],
       [0, 0, 1],
     ];
 
@@ -909,11 +914,15 @@ export class SetEntryOperation extends MapOperation {
     // transform all and then check if most are above or if we need to rotate 180
     let aboveCount = 0;
     let belowCount = 0;
+    let leftMost = Infinity;
+    let topMost = -Infinity;
     for (const wallLayer of sourceWalls) {
       for (const segment of wallLayer.segments) {
         for (const point of segment.points) {
           const transformed = transformPoint(point, transofrmationMatrix);
-          if (transformed.y >= 0) {
+          leftMost = Math.min(leftMost, transformed.x);
+          topMost = Math.max(topMost, transformed.y);
+          if (transformed.y <= 0) {
             aboveCount += 1;
           } else {
             belowCount += 1;
@@ -922,23 +931,17 @@ export class SetEntryOperation extends MapOperation {
       }
     }
 
-    const rotate180 = belowCount > aboveCount;
+    const rotate180 = belowCount < aboveCount;
     if (rotate180) {
       // update transformation matrix to include 180 rotation
       transofrmationMatrix = [
-        [
-          -cosAngle,
-          sinAngle,
-          entryStart.x * cosAngle - entryStart.y * sinAngle,
-        ],
-        [
-          -sinAngle,
-          -cosAngle,
-          entryStart.x * sinAngle + entryStart.y * cosAngle,
-        ],
+        [-cosAngle, sinAngle, 0],
+        [-sinAngle, -cosAngle, 0],
         [0, 0, 1],
       ];
     }
+    transofrmationMatrix[0][2] = -leftMost;
+    transofrmationMatrix[1][2] = -topMost;
 
     const newSourceWalls = sourceWalls.map((wallLayer) => {
       return {
