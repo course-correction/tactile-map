@@ -14,7 +14,6 @@ import {
   snapLineEndsToEdges,
 } from "./geometry";
 import * as d3 from "d3";
-import * as symbols from "./symbols/index";
 
 interface CadJsonBlock {
   rotation: number;
@@ -138,15 +137,23 @@ export class NativeSymbolLayer extends SymbolLayer {
   }
 
   renderSvgDefEntry(): JSX.Element[] {
+    let color = "black";
     switch (this.getLayerName()) {
       case "WC":
-        // eslint-disable-next-line @eslint-react/no-missing-key
-        return [<symbols.WC />];
+        color = "orange";
+        break;
+      case "Urinal":
+        color = "blue";
+        break;
+      case "Sink":
+        color = "green";
+        break;
       default:
         throw new Error(
           `Unsupported native symbol layer: ${this.getLayerName()}`,
         );
     }
+    return [<circle key={0} r={0.1} fill={color} />];
   }
   renderSymbols(): JSX.Element[] {
     return this.locations.map((loc, idx) => {
@@ -157,7 +164,7 @@ export class NativeSymbolLayer extends SymbolLayer {
       return (
         <use
           key={`symbol-native-instance-${this.getLayerName()}-${idx.toString()}-${center.x.toString()}-${center.y.toString()}`}
-          href={`#symbol-native-cad-${this.getLayerName()}`}
+          href={`#symbol-cad-${this.getLayerName()}`}
           x={center.x}
           y={center.y}
           transform={rotateTransform}
@@ -740,7 +747,7 @@ export class SnapEndsOperation extends MapOperation {
   }
 }
 
-export class LineEditCleanupOperation extends MapOperation {
+class CadToSvgCoordinatesOperation extends MapOperation {
   do(
     sourceWalls: WallLayer[],
     symbolsCad: SymbolLayer[],
@@ -771,8 +778,29 @@ export class LineEditCleanupOperation extends MapOperation {
       };
     });
 
-    const symbolsFilteredFlipped: NativeSymbolLayer[] = cadSymbolLayers.map(
-      (symbolLayer) => {
+    const nativeReplacementMap = new Map<string, string>([
+      ["WC1_45_65", "WC"],
+      ["URI_35-5_40", "Urinal"],
+      ["WB1_50_45", "Sink"],
+    ]);
+
+    const symbolsCadFlipped: SymbolLayer[] = cadSymbolLayers
+      .filter(
+        (symbolLayer) => !nativeReplacementMap.has(symbolLayer.getLayerName()),
+      )
+      .map((symbolLayer) => {
+        return symbolLayer.transformPoints([
+          [1, 0, 0],
+          [0, -1, maxY],
+          [0, 0, 1],
+        ]);
+      });
+
+    const nativeSymbolLayers = cadSymbolLayers
+      .filter((symbolLayer) =>
+        nativeReplacementMap.has(symbolLayer.getLayerName()),
+      )
+      .map((symbolLayer) => {
         let newLayerName = "";
         switch (symbolLayer.getLayerName()) {
           case "WC1_45_65":
@@ -796,10 +824,11 @@ export class LineEditCleanupOperation extends MapOperation {
             return [{ x: pos.x, y: maxY - pos.y }, rotation];
           }),
         );
-      },
-    );
+      });
 
-    return { sourceWalls: wallsYFlipped, symbolsCad: symbolsFilteredFlipped };
+    const newSymbolLayers = [...symbolsCadFlipped, ...nativeSymbolLayers];
+
+    return { sourceWalls: wallsYFlipped, symbolsCad: newSymbolLayers };
   }
 }
 
@@ -940,17 +969,69 @@ export class SetEntryOperation extends MapOperation {
 export class MapDataManager {
   sourceWalls: WallLayer[];
   symbols: SymbolLayer[];
-  isCad: boolean;
 
-  constructor(sourceWalls: WallLayer[], symbolsCad: SymbolLayer[]);
-  constructor(
-    sourceWalls: WallLayer[],
-    symbolsCad: SymbolLayer[],
-    isCad?: boolean,
-  ) {
-    this.isCad = isCad ?? true;
+  constructor(sourceWalls: WallLayer[], symbolsCad: SymbolLayer[]) {
     this.sourceWalls = sourceWalls;
     this.symbols = symbolsCad;
+  }
+
+  saveToJson(): string {
+    return JSON.stringify(this, null, 2);
+  }
+
+  static loadFromJson(jsonString: string): MapDataManager {
+    const instance = new MapDataManager([], []);
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+    const parsed = JSON.parse(jsonString, (key, value) => {
+      if (key === "sourceWalls") {
+        const res = value as WallLayer[];
+        // reset ids
+        for (const layer of res) {
+          for (const segment of layer.segments) {
+            segment.id = nextWallId();
+          }
+        }
+        return res;
+      } else if (key === "symbols") {
+        // check if cadBlockDef exists to determine type
+        const symbolsArray = value as unknown[];
+        const res: SymbolLayer[] = symbolsArray.map((symbolObj) => {
+          const symbolTyped = symbolObj as {
+            layerName: string;
+            cadBlockDef?: CadJsonBlockDef;
+            locations?: [Point, number, number[][]][];
+            box?: Point[];
+          };
+          if (
+            symbolTyped.cadBlockDef &&
+            symbolTyped.locations &&
+            symbolTyped.box
+          ) {
+            return new CadSymbolLayer(
+              symbolTyped.layerName,
+              symbolTyped.cadBlockDef,
+              symbolTyped.locations,
+              symbolTyped.box,
+            );
+          } else {
+            // Assume native symbol layer
+            const nativeSymbolTyped = symbolObj as {
+              layerName: string;
+              locations: [Point, number][];
+            };
+            return new NativeSymbolLayer(
+              nativeSymbolTyped.layerName,
+              nativeSymbolTyped.locations,
+            );
+          }
+        });
+        return res;
+      }
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+      return value;
+    });
+    Object.assign(instance, parsed);
+    return instance;
   }
 
   static fromDxfApiJson(json: unknown) {
@@ -1013,7 +1094,9 @@ export class MapDataManager {
       symbolsCad.push(symbolLayer);
     }
 
-    return new MapDataManager(sourceWalls, symbolsCad);
+    const mapDataManager = new MapDataManager(sourceWalls, symbolsCad);
+    const cadToSvgOp = new CadToSvgCoordinatesOperation();
+    return mapDataManager.applyOperation(cadToSvgOp);
   }
 
   renderWalls(): WallLayer[] {
@@ -1118,11 +1201,6 @@ export class MapDataManager {
     }[],
   ): MapDataManager {
     const op = new SnapEndsOperation(update);
-    return this.applyOperation(op);
-  }
-
-  applyLineEditCleanup(): MapDataManager {
-    const op = new LineEditCleanupOperation();
     return this.applyOperation(op);
   }
 }

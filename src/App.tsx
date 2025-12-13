@@ -29,11 +29,11 @@ function OpenCad({ onFileSelected }: { onFileSelected: (f: File) => void }) {
 
   return (
     <div className="pointer-events-auto place-self-center border p-5">
-      <p>Select XDF file</p>
+      <p>Select XDF or native file</p>
       <input
         className="file: file:rounded file:border-2 file:border-black file:bg-blue-400 file:p-2 file:text-white hover:file:border-2 hover:file:border-black hover:file:bg-blue-300"
         type="file"
-        accept=".dxf"
+        accept="*"
         onChange={handleFileInputchange}
       />
     </div>
@@ -795,7 +795,7 @@ function CadSvg({
     let { width, height } = svgRef.current.getBoundingClientRect();
 
     let xScale = d3.scaleLinear().domain([0, width]).range([0, width]);
-    let yScale = d3.scaleLinear().domain([0, -height]).range([0, height]);
+    let yScale = d3.scaleLinear().domain([0, height]).range([0, height]);
     gX.attr("transform", `translate(0,0)`).call(xAxis(xScale, width, height));
     gY.call(yAxis(yScale, width));
 
@@ -926,83 +926,81 @@ function CadSvg({
           })}
       </defs>
       <g ref={gZoomRef}>
-        <g transform="scale(1, -1)">
-          <g fill="transparent" stroke="black" strokeWidth="1px">
-            {mapDataManager.renderWalls().flatMap(({ layerName, segments }) => {
-              return segments.map((polyline) => {
-                const path = d3.path();
-                const start = polyline.points[0];
-                path.moveTo(start.x, start.y);
-                for (const point of polyline.points.slice(1)) {
-                  path.lineTo(point.x, point.y);
-                }
-                if (polyline.closed) {
-                  path.closePath();
-                }
+        <g fill="transparent" stroke="black" strokeWidth="1px">
+          {mapDataManager.renderWalls().flatMap(({ layerName, segments }) => {
+            return segments.map((polyline) => {
+              const path = d3.path();
+              const start = polyline.points[0];
+              path.moveTo(start.x, start.y);
+              for (const point of polyline.points.slice(1)) {
+                path.lineTo(point.x, point.y);
+              }
+              if (polyline.closed) {
+                path.closePath();
+              }
 
-                const stroke = visibleWallLayers.includes(layerName)
-                  ? "stroke-black"
-                  : "stroke-2 [stroke-dasharray:0,5] [stroke-linecap:round]";
+              const stroke = visibleWallLayers.includes(layerName)
+                ? "stroke-black"
+                : "stroke-2 [stroke-dasharray:0,5] [stroke-linecap:round]";
 
-                return (
-                  <path
-                    key={polyline.id}
-                    d={path.toString()}
-                    vectorEffect="non-scaling-stroke"
-                    shapeRendering="crispEdges"
-                    className={stroke}
-                  />
-                );
-              });
-            })}
-          </g>
-          <g>{symbolInstances}</g>
-          {activeTool == SelectedTool.Centerline && (
-            <CenterlineTool
-              mapDataManager={mapDataManager}
-              selectedLayers={visibleWallLayers}
-              onAddCenterline={(centerlines, face) => {
-                onAddCenterline(centerlines, face);
-              }}
-            />
-          )}
-          {activeTool == SelectedTool.Helperline && (
-            <HelperlineTool
-              svgRef={svgRef}
-              mapDataManager={mapDataManager}
-              selectedLayers={visibleWallLayers}
-              onAdd={(line: [Point, Point]) => {
-                onAddHelpline(line);
-              }}
-            />
-          )}
-          {activeTool == SelectedTool.SnapEnds && (
-            <SnapEndsTool
-              mapDataManager={mapDataManager}
-              selectedLayers={visibleWallLayers}
-              onSnapEnds={onSnapEnds}
-              setCompanion={setCompanion}
-            />
-          )}
-          {activeTool == SelectedTool.Clip && (
-            <ClipTool
-              svgRef={svgRef}
-              onClip={(clipPoly: Poly) => {
-                onClipResult(clipPoly);
-              }}
-            />
-          )}
-          {activeTool == SelectedTool.EntrySelect && (
-            <EntrySelectTool
-              svgRef={svgRef}
-              mapDataManager={mapDataManager}
-              selectedLayers={visibleWallLayers}
-              onSelect={(line: [Point, Point]) => {
-                onSelectEntry(line);
-              }}
-            />
-          )}
+              return (
+                <path
+                  key={polyline.id}
+                  d={path.toString()}
+                  vectorEffect="non-scaling-stroke"
+                  shapeRendering="crispEdges"
+                  className={stroke}
+                />
+              );
+            });
+          })}
         </g>
+        <g>{symbolInstances}</g>
+        {activeTool == SelectedTool.Centerline && (
+          <CenterlineTool
+            mapDataManager={mapDataManager}
+            selectedLayers={visibleWallLayers}
+            onAddCenterline={(centerlines, face) => {
+              onAddCenterline(centerlines, face);
+            }}
+          />
+        )}
+        {activeTool == SelectedTool.Helperline && (
+          <HelperlineTool
+            svgRef={svgRef}
+            mapDataManager={mapDataManager}
+            selectedLayers={visibleWallLayers}
+            onAdd={(line: [Point, Point]) => {
+              onAddHelpline(line);
+            }}
+          />
+        )}
+        {activeTool == SelectedTool.SnapEnds && (
+          <SnapEndsTool
+            mapDataManager={mapDataManager}
+            selectedLayers={visibleWallLayers}
+            onSnapEnds={onSnapEnds}
+            setCompanion={setCompanion}
+          />
+        )}
+        {activeTool == SelectedTool.Clip && (
+          <ClipTool
+            svgRef={svgRef}
+            onClip={(clipPoly: Poly) => {
+              onClipResult(clipPoly);
+            }}
+          />
+        )}
+        {activeTool == SelectedTool.EntrySelect && (
+          <EntrySelectTool
+            svgRef={svgRef}
+            mapDataManager={mapDataManager}
+            selectedLayers={visibleWallLayers}
+            onSelect={(line: [Point, Point]) => {
+              onSelectEntry(line);
+            }}
+          />
+        )}
       </g>
     </svg>
   );
@@ -1184,16 +1182,21 @@ export function App() {
 
     let isCanceled = false;
     const loadCad = async () => {
-      const dxfFileContent = await readFileAsync(cadFile);
-      if (isCanceled) {
-        return;
+      let mapDataManager: MapDataManager;
+      if (cadFile.name.toLowerCase().endsWith(".dxf")) {
+        const dxfFileContent = await readFileAsync(cadFile);
+        if (isCanceled) {
+          return;
+        }
+        const cadJson = await fetchCadJSON(dxfFileContent);
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        if (isCanceled) {
+          return;
+        }
+        mapDataManager = MapDataManager.fromDxfApiJson(cadJson);
+      } else {
+        mapDataManager = MapDataManager.loadFromJson(await cadFile.text());
       }
-      const cadJson = await fetchCadJSON(dxfFileContent);
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      if (isCanceled) {
-        return;
-      }
-      const mapDataManager = MapDataManager.fromDxfApiJson(cadJson);
       setMapDataManager(mapDataManager);
     };
 
@@ -1228,8 +1231,13 @@ export function App() {
             setMapDataManager(mapDataManager.applyOperation(op));
           }}
           onDone={() => {
-            const result = mapDataManager.applyLineEditCleanup();
-            setMapDataManager(result);
+            const exportData = mapDataManager.saveToJson();
+            const blob = new Blob([exportData]);
+            const file = new File([blob], "edited_map.json", {
+              type: "application/octet-stream",
+            });
+            const url = URL.createObjectURL(file);
+            window.open(url);
           }}
         />
       )}
