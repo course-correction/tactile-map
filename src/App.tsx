@@ -1171,6 +1171,20 @@ function LineEdit({
   );
 }
 
+function saveFile(text: string, filename: string) {
+  const blob = new Blob([text]);
+  const file = new File([blob], filename, {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 export function App() {
   const [cadFile, setCadFile] = useState<File>();
   const [mapDataManager, setMapDataManager] = useState<MapDataManager>();
@@ -1232,12 +1246,7 @@ export function App() {
           }}
           onDone={() => {
             const exportData = mapDataManager.saveToJson();
-            const blob = new Blob([exportData]);
-            const file = new File([blob], "edited_map.json", {
-              type: "application/octet-stream",
-            });
-            const url = URL.createObjectURL(file);
-            window.open(url);
+            saveFile(exportData, "map.json");
           }}
         />
       )}
