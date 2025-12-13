@@ -508,7 +508,7 @@ export function findFacesFromPoly(polygons: Poly[]): Poly[] {
   const faces = findFaces(cleaned.p, cleaned.adj);
   faces.forEach((v) => v.push(v[0]));
   const res = faces
-    .map((pointIds: number[]) => pointIds.map((id) => graph.p[id]))
+    .map((pointIds: number[]) => pointIds.map((id) => cleaned.p[id]))
     .map(pointStringToPoly);
 
   return res;
