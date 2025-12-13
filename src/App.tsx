@@ -12,6 +12,7 @@ import * as d3 from "d3";
 import * as modD3Axis from "./mod-d3-axis";
 import { Line, Point, PointSet, Poly } from "./geometry";
 import {
+  DeletePointOperation,
   MapDataManager,
   MapOperation,
   RemoveLayerOperation,
@@ -66,6 +67,7 @@ function Tools({
   onHelperline,
   onSnapEnds,
   onEntrySelect,
+  onDeletePoint,
   onNext,
 }: {
   onClip: () => void;
@@ -73,6 +75,7 @@ function Tools({
   onHelperline: () => void;
   onSnapEnds: () => void;
   onEntrySelect: () => void;
+  onDeletePoint: () => void;
   onNext: () => void;
 }) {
   return (
@@ -83,7 +86,8 @@ function Tools({
         <Button onClick={onHelperline}>Add Helperline</Button>
         <Button onClick={onSnapEnds}>Snap ends</Button>
         <Button onClick={onEntrySelect}>Select Entry</Button>
-        <Button onClick={onNext}>Next</Button>
+        <Button onClick={onDeletePoint}>Remove Point</Button>
+        <Button onClick={onNext}>SaveJson</Button>
       </div>
     </div>
   );
@@ -675,14 +679,14 @@ function EntrySelectTool({
 
     line.attr("x1", firstPoint.x).attr("y1", firstPoint.y);
 
-    svg.on("mousemove.helperlinetool", (event: PointerEvent) => {
+    svg.on("mousemove.entryselecttool", (event: PointerEvent) => {
       // TODO: Add snap to pointer
       const [x, y] = d3.pointer(event, lineRef.current);
       line.attr("x2", x).attr("y2", y);
     });
 
     return () => {
-      svg.on("mousemove.helperlinetool", null);
+      svg.on("mousemove.entryselecttool", null);
     };
   }, [svgRef, firstPoint, lineRef]);
 
@@ -720,6 +724,49 @@ function EntrySelectTool({
   );
 }
 
+function RemovePointTool({
+  mapDataManager,
+  selectedLayers,
+  onDelete,
+}: {
+  mapDataManager: MapDataManager;
+  selectedLayers: string[];
+  onDelete: (op: DeletePointOperation) => void;
+}) {
+  const selectables = useMemo(() => {
+    const res = mapDataManager
+      .renderWalls()
+      .filter((wallLayer) => selectedLayers.includes(wallLayer.layerName))
+      .flatMap((wallLayer) => wallLayer.segments)
+      .flatMap((segment) =>
+        segment.points.map((p, idx) => {
+          return { point: p, segmentId: segment.id, pointIndex: idx };
+        }),
+      );
+
+    return res;
+  }, [mapDataManager, selectedLayers]);
+
+  const selectablesDom = Array.from(selectables.values()).map((p) => {
+    return (
+      <circle
+        key={`${p.segmentId.toString()}|${p.pointIndex.toString()}`}
+        r={0.1} // TODO: Connect to zoom translation
+        cx={p.point.x}
+        cy={p.point.y}
+        className="stroke cursor-pointer fill-white stroke-black hover:fill-red-500"
+        vectorEffect="non-scaling-stroke"
+        // TODO: check if parent should handle with on listener
+        onClick={() => {
+          onDelete(new DeletePointOperation(p.segmentId, p.pointIndex));
+        }}
+      />
+    );
+  });
+
+  return <g>{selectablesDom}</g>;
+}
+
 function CadSvg({
   mapDataManager,
   visibleWallLayers,
@@ -731,6 +778,7 @@ function CadSvg({
   onAddCenterline,
   onSnapEnds,
   onSelectEntry,
+  onDeletePoint,
 }: {
   mapDataManager: MapDataManager;
   visibleWallLayers: string[];
@@ -745,6 +793,7 @@ function CadSvg({
   ) => void;
   onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
   onSelectEntry: (line: [Point, Point]) => void;
+  onDeletePoint: (op: DeletePointOperation) => void;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const gZoomRef = useRef<SVGGElement>(null);
@@ -1001,6 +1050,13 @@ function CadSvg({
             }}
           />
         )}
+        {activeTool == SelectedTool.DeletePoint && (
+          <RemovePointTool
+            mapDataManager={mapDataManager}
+            selectedLayers={visibleWallLayers}
+            onDelete={onDeletePoint}
+          />
+        )}
       </g>
     </svg>
   );
@@ -1052,6 +1108,7 @@ enum SelectedTool {
   Helperline,
   SnapEnds,
   EntrySelect,
+  DeletePoint,
 }
 
 function LineEdit({
@@ -1125,6 +1182,9 @@ function LineEdit({
           onEditOperation(op);
           setActiveToolWrapper(SelectedTool.None);
         }}
+        onDeletePoint={(op: DeletePointOperation) => {
+          onEditOperation(op);
+        }}
       />
       <div className="pointer-events-none fixed grid h-dvh w-dvw">
         <LayerSelect
@@ -1162,6 +1222,9 @@ function LineEdit({
           }}
           onEntrySelect={() => {
             setActiveToolWrapper(SelectedTool.EntrySelect);
+          }}
+          onDeletePoint={() => {
+            setActiveToolWrapper(SelectedTool.DeletePoint);
           }}
           onNext={onDone}
         />

@@ -857,6 +857,49 @@ export class RemoveLayerOperation extends MapOperation {
   }
 }
 
+export class DeletePointOperation extends MapOperation {
+  private polyId: number;
+  private pointId: number;
+  constructor(polyId: number, pointIndex: number) {
+    super();
+    this.polyId = polyId;
+    this.pointId = pointIndex;
+  }
+
+  do(
+    sourceWalls: WallLayer[],
+    symbolsCad: SymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] } {
+    const newSourceWalls = sourceWalls.map((wallLayer) => {
+      return {
+        layerName: wallLayer.layerName,
+        segments: wallLayer.segments
+          .map((segment) => {
+            if (segment.id === this.polyId) {
+              const newPoints = segment.points.filter(
+                (_, idx) => idx !== this.pointId,
+              );
+              if (newPoints.length < 2) {
+                return null;
+              }
+
+              return {
+                id: nextWallId(),
+                closed: segment.closed,
+                points: newPoints,
+              };
+            } else {
+              return segment;
+            }
+          })
+          .filter((segment) => segment != null),
+      };
+    });
+
+    return { sourceWalls: newSourceWalls, symbolsCad };
+  }
+}
+
 export class SetEntryOperation extends MapOperation {
   private entryLine: [Point, Point];
 
