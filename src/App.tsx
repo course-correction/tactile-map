@@ -549,18 +549,31 @@ function SnapEndsToolCompanion({
 function SnapEndsTool({
   mapDataManager,
   selectedLayers,
+  selectedSymbolLayers,
   onSnapEnds,
   setCompanion,
 }: {
   mapDataManager: MapDataManager;
   selectedLayers: string[];
-  onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
+  selectedSymbolLayers: string[];
+  onSnapEnds: (
+    wallUpdate: { wallId: number; newPoints: Point[] }[],
+    symbolUpdate: { layer: string; positionDeltas: Point[] }[],
+  ) => void;
   setCompanion: (companion: CompanionDescriptor) => void;
 }) {
   const [distance, setDistance] = useState<number>(5);
 
   const { subtracted, added, update } = useMemo(() => {
     return mapDataManager.getWallSnapSuggestions(selectedLayers, distance);
+  }, [mapDataManager, distance]);
+
+  const { lines: symbolLines, update: symbolUpdate } = useMemo(() => {
+    return mapDataManager.getSymbolSnapSuggestions(
+      selectedLayers,
+      selectedSymbolLayers,
+      distance,
+    );
   }, [mapDataManager, distance]);
 
   useEffect(() => {
@@ -572,7 +585,7 @@ function SnapEndsTool({
           setDistance(d);
         },
         onDoSnap: () => {
-          onSnapEnds(update);
+          onSnapEnds(update, symbolUpdate);
         },
       },
     });
@@ -580,7 +593,7 @@ function SnapEndsTool({
     return () => {
       setCompanion(null);
     };
-  }, [mapDataManager, update]);
+  }, [mapDataManager, update, symbolUpdate]);
 
   const subtractedDom = subtracted.map(({ p1, p2 }, idx) => {
     const path = d3.path();
@@ -611,6 +624,22 @@ function SnapEndsTool({
       />
     );
   });
+
+  const symbolAddedDom = symbolLines.map(({ p1, p2 }, idx) => {
+    const path = d3.path();
+    path.moveTo(p1.x, p1.y);
+    path.lineTo(p2.x, p2.y);
+    return (
+      <path
+        // eslint-disable-next-line @eslint-react/no-array-index-key
+        key={idx}
+        d={path.toString()}
+        vectorEffect="non-scaling-stroke"
+        className="stroke cursor-pointer stroke-green-700 stroke-2"
+      />
+    );
+  });
+
   const lineEndPoints = useMemo(() => {
     return mapDataManager
       .renderWalls()
@@ -624,7 +653,31 @@ function SnapEndsTool({
       });
   }, [mapDataManager, selectedLayers]);
 
+  const symbolLineEndPoints = useMemo(() => {
+    return mapDataManager
+      .renderSymbols()
+      .filter((symbolLayer) =>
+        selectedSymbolLayers.includes(symbolLayer.getLayerName()),
+      )
+      .flatMap((symbolLayer) => symbolLayer.getSnapPoints())
+      .flat();
+  }, [mapDataManager, selectedSymbolLayers]);
+
   const lineEndPointsDom = lineEndPoints.map((point, idx) => {
+    return (
+      <circle
+        // eslint-disable-next-line @eslint-react/no-array-index-key
+        key={idx}
+        r={distance}
+        cx={point.x}
+        cy={point.y}
+        className="fill-transparent stroke-black stroke-1"
+        vectorEffect="non-scaling-stroke"
+      />
+    );
+  });
+
+  const symbolLineEndPointsDom = symbolLineEndPoints.map((point, idx) => {
     return (
       <circle
         // eslint-disable-next-line @eslint-react/no-array-index-key
@@ -643,6 +696,8 @@ function SnapEndsTool({
       <g>{subtractedDom}</g>
       <g>{addedDom}</g>
       <g>{lineEndPointsDom}</g>
+      <g>{symbolAddedDom}</g>
+      <g>{symbolLineEndPointsDom}</g>
     </g>
   );
 }
@@ -798,7 +853,10 @@ function CadSvg({
     centerlines: { centerline: Line; sourceEdges: Line[] }[],
     face: Poly,
   ) => void;
-  onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
+  onSnapEnds: (
+    wallUpdate: { wallId: number; newPoints: Point[] }[],
+    symbolUpdate: { layer: string; positionDeltas: Point[] }[],
+  ) => void;
   onSelectEntry: (line: [Point, Point]) => void;
   onDeletePoint: (op: DeletePointOperation) => void;
 }) {
@@ -1039,6 +1097,7 @@ function CadSvg({
           <SnapEndsTool
             mapDataManager={mapDataManager}
             selectedLayers={visibleWallLayers}
+            selectedSymbolLayers={visibleSymbolLayers}
             onSnapEnds={onSnapEnds}
             setCompanion={setCompanion}
           />
@@ -1139,7 +1198,10 @@ function LineEdit({
   ) => void;
   onClipResult: (clipPoly: Poly) => void;
   onAddHelpline: (helpline: [Point, Point]) => void;
-  onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
+  onSnapEnds: (
+    wallUpdate: { wallId: number; newPoints: Point[] }[],
+    symbolUpdate: { layer: string; positionDeltas: Point[] }[],
+  ) => void;
   onEditOperation: (op: MapOperation) => void;
   onSave: () => void;
   onPreview: () => void;
@@ -1186,8 +1248,8 @@ function LineEdit({
           onAddHelpline(helpline);
           setActiveToolWrapper(SelectedTool.None);
         }}
-        onSnapEnds={(update) => {
-          onSnapEnds(update);
+        onSnapEnds={(wallUpdate, symbolUpdate) => {
+          onSnapEnds(wallUpdate, symbolUpdate);
           setActiveToolWrapper(SelectedTool.None);
         }}
         onSelectEntry={(line: [Point, Point]) => {
@@ -1337,8 +1399,10 @@ export function App() {
           onAddHelpline={(helpline: [Point, Point]) => {
             setMapDataManager(mapDataManager.addHelpline(helpline));
           }}
-          onSnapEnds={(update) => {
-            setMapDataManager(mapDataManager.applySnapUpdate(update));
+          onSnapEnds={(wallUpdate, symbolUpdate) => {
+            setMapDataManager(
+              mapDataManager.applySnapUpdate(wallUpdate, symbolUpdate),
+            );
           }}
           onEditOperation={(op) => {
             setMapDataManager(mapDataManager.applyOperation(op));

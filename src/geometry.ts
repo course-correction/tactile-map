@@ -979,6 +979,49 @@ export function snapLineEndsToEdges(
   return res;
 }
 
+export function snapPointToEdges(
+  point: Point,
+  walls: Poly[],
+  distanceThreshold: number,
+): Point | null {
+  const res: Point[] = [];
+  for (const poly of walls) {
+    if (poly.points.length < 2 || poly.closed) {
+      continue;
+    }
+
+    // get nearest point on each edge
+    const segments = polyToLineString(poly).map(([p1, p2]) => {
+      return { p1, p2 };
+    });
+    for (const seg of segments) {
+      const v = pointSub(seg.p2, seg.p1);
+      const len2 = pointDot(v, v);
+      if (len2 < eps) {
+        continue; // degenerate segment
+      }
+      const ap = pointSub(point, seg.p1);
+      const t = pointDot(ap, v) / len2;
+      let proj: Point;
+      if (t < 0) {
+        proj = seg.p1;
+      } else if (t > 1) {
+        proj = seg.p2;
+      } else {
+        proj = pointAdd(seg.p1, pointMul(v, t));
+      }
+      const dist = distance(point, proj);
+      if (dist <= distanceThreshold + eps) {
+        res.push(proj);
+      }
+    }
+  }
+  if (res.length == 0) {
+    return null;
+  }
+  return res[0];
+}
+
 export function computeLineEndDiffs(
   toConsider: Poly[],
   snapped: (Poly | null)[],

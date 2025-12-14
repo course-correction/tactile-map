@@ -12,6 +12,7 @@ import {
   PolyWithId,
   snapCenterline,
   snapLineEndsToEdges,
+  snapPointToEdges,
 } from "./geometry";
 import * as d3 from "d3";
 import * as symbols from "./symbols_react";
@@ -113,6 +114,9 @@ export abstract class SymbolLayer {
   abstract renderSvgDefEntry(): [JSX.Element, number, number];
   abstract renderSymbols(unitMmFactor: number): JSX.Element[];
   abstract getPositions(): { pos: Point; rotation: number }[];
+  abstract getSnapPoints(): Point[][];
+  abstract getOriginBox(): Point[];
+  abstract shiftPositions(shiftDeltas: Point[]): SymbolLayer;
 
   abstract transformPoints(transform: number[][]): SymbolLayer;
 }
@@ -120,12 +124,18 @@ export abstract class SymbolLayer {
 export class NativeSymbolLayer extends SymbolLayer {
   private locations: [Point, number][]; // x, y, rotation
   private svgSymbol: JSX.Element;
+  private snapBox: Point[];
   private unitWidth: number;
   private unitHeight: number;
 
-  constructor(layerName: string, locations: [Point, number][]) {
+  constructor(
+    layerName: string,
+    locations: [Point, number][],
+    snapBox: Point[],
+  ) {
     super(layerName);
     this.locations = locations;
+    this.snapBox = snapBox;
 
     const nodeId = `symbol-cad-${layerName}`;
     switch (layerName) {
@@ -160,7 +170,11 @@ export class NativeSymbolLayer extends SymbolLayer {
       return null;
     }
 
-    return new NativeSymbolLayer(this.getLayerName(), filteredLocations);
+    return new NativeSymbolLayer(
+      this.getLayerName(),
+      filteredLocations,
+      this.snapBox,
+    );
   }
 
   renderSvgDefEntry(): [JSX.Element, number, number] {
@@ -193,6 +207,41 @@ export class NativeSymbolLayer extends SymbolLayer {
     return this.locations.map(([pos, rotation]) => {
       return { pos, rotation };
     });
+  }
+
+  getSnapPoints(): Point[][] {
+    return this.locations.map(([center]) => {
+      const corners = this.snapBox.map((corner) => ({
+        x: corner.x + center.x,
+        y: corner.y + center.y,
+      }));
+      // return points between corners
+      const snapPoints: Point[] = [];
+      for (let i = 0; i < corners.length; i++) {
+        const start = corners[i];
+        const end = corners[(i + 1) % corners.length];
+        snapPoints.push({ x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 });
+      }
+      return snapPoints;
+    });
+  }
+
+  getOriginBox(): Point[] {
+    return this.snapBox;
+  }
+
+  shiftPositions(shiftDeltas: Point[]): SymbolLayer {
+    const shiftedLocations: [Point, number][] = this.locations.map(
+      ([pos, rotation], idx) => {
+        const delta = shiftDeltas[idx];
+        return [{ x: pos.x + delta.x, y: pos.y + delta.y }, rotation];
+      },
+    );
+    return new NativeSymbolLayer(
+      this.getLayerName(),
+      shiftedLocations,
+      this.snapBox,
+    );
   }
 
   transformPoints(transform: number[][]): SymbolLayer {
@@ -237,7 +286,11 @@ export class NativeSymbolLayer extends SymbolLayer {
         return [newPoint, newRotation];
       },
     );
-    return new NativeSymbolLayer(this.getLayerName(), transformedLocations);
+    return new NativeSymbolLayer(
+      this.getLayerName(),
+      transformedLocations,
+      this.snapBox,
+    );
   }
 }
 
@@ -319,6 +372,7 @@ export class CadSymbolLayer extends SymbolLayer {
       { x: maxX, y: maxY },
       { x: minX, y: maxY },
     ];
+    console.log("CAD symbol block box", layerName, box);
 
     if (!isFinite(center.x) || !isFinite(center.y)) {
       console.warn(
@@ -402,6 +456,48 @@ export class CadSymbolLayer extends SymbolLayer {
     return this.locations.map(([pos, rotation]) => {
       return { pos, rotation };
     });
+  }
+
+  getSnapPoints(): Point[][] {
+    return this.locations.map(([, , matrix]) => {
+      const corners = this.box.map((corner) => transformPoint(corner, matrix));
+      // return points between corners
+      const snapPoints: Point[] = [];
+      for (let i = 0; i < corners.length; i++) {
+        const start = corners[i];
+        const end = corners[(i + 1) % corners.length];
+        snapPoints.push({ x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 });
+      }
+      return snapPoints;
+    });
+  }
+
+  getOriginBox(): Point[] {
+    return this.box;
+  }
+
+  shiftPositions(shiftDeltas: Point[]): SymbolLayer {
+    const shiftedLocations: [Point, number, number[][]][] = this.locations.map(
+      ([pos, rotation, matrix], idx) => {
+        const delta = shiftDeltas[idx];
+        const updatedMatrix = [
+          [matrix[0][0], matrix[0][1], matrix[0][2] + delta.x],
+          [matrix[1][0], matrix[1][1], matrix[1][2] + delta.y],
+          [matrix[2][0], matrix[2][1], matrix[2][2]],
+        ];
+        return [
+          { x: pos.x + delta.x, y: pos.y + delta.y },
+          rotation,
+          updatedMatrix,
+        ];
+      },
+    );
+    return new CadSymbolLayer(
+      this.getLayerName(),
+      this.cadBlockDef,
+      shiftedLocations,
+      this.box,
+    );
   }
 
   transformPoints(transform: number[][]): SymbolLayer {
@@ -760,17 +856,53 @@ export class AddCenterlineOperation extends MapOperation {
         };
       });
     }
-
-    return { sourceWalls, symbolsCad };
+    const snappedSymbolsCad = symbolsCad.map((symbolLayer) => {
+      const snapPoints = symbolLayer.getSnapPoints();
+      // test all 4 snap points per instance for this symbol layer and shift symbol if one activates
+      const shiftDeltas: Point[] = snapPoints.map((points) => {
+        return points
+          .map((point) => {
+            const snappedPoint = snapCenterline(
+              point,
+              this.centerline,
+              this.face,
+            );
+            return {
+              x: snappedPoint.x - point.x,
+              y: snappedPoint.y - point.y,
+            };
+          })
+          .reduce(
+            (acc, delta) => {
+              if (
+                Math.abs(delta.x) > Math.abs(acc.x) ||
+                Math.abs(delta.y) > Math.abs(acc.y)
+              ) {
+                return delta;
+              } else {
+                return acc;
+              }
+            },
+            { x: 0, y: 0 },
+          );
+      });
+      return symbolLayer.shiftPositions(shiftDeltas);
+    });
+    return { sourceWalls, symbolsCad: snappedSymbolsCad };
   }
 }
 
 export class SnapEndsOperation extends MapOperation {
-  private update: { wallId: number; newPoints: Point[] }[];
+  private wallUpdate: { wallId: number; newPoints: Point[] }[];
+  private symbolUpdate: { layer: string; positionDeltas: Point[] }[];
 
-  constructor(update: { wallId: number; newPoints: Point[] }[]) {
+  constructor(
+    wallUpdate: { wallId: number; newPoints: Point[] }[],
+    symbolUpdate: { layer: string; positionDeltas: Point[] }[],
+  ) {
     super();
-    this.update = update;
+    this.wallUpdate = wallUpdate;
+    this.symbolUpdate = symbolUpdate;
   }
 
   do(
@@ -779,7 +911,7 @@ export class SnapEndsOperation extends MapOperation {
   ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] } {
     for (const layer of sourceWalls) {
       layer.segments = layer.segments.map((segment) => {
-        const updateForSegment = this.update.find(
+        const updateForSegment = this.wallUpdate.find(
           (u) => u.wallId === segment.id,
         );
         if (updateForSegment) {
@@ -794,7 +926,18 @@ export class SnapEndsOperation extends MapOperation {
       });
     }
 
-    return { sourceWalls, symbolsCad };
+    const updatedSymols = symbolsCad.map((symbolLayer) => {
+      const updateForLayer = this.symbolUpdate.find(
+        (u) => u.layer === symbolLayer.getLayerName(),
+      );
+      if (updateForLayer) {
+        return symbolLayer.shiftPositions(updateForLayer.positionDeltas);
+      } else {
+        return symbolLayer;
+      }
+    });
+
+    return { sourceWalls, symbolsCad: updatedSymols };
   }
 }
 
@@ -881,6 +1024,7 @@ class CadToSvgCoordinatesOperation extends MapOperation {
             .map(({ pos, rotation }) => {
               return [{ x: pos.x, y: pos.y }, rotation];
             }),
+          symbolLayer.getOriginBox(),
         );
       });
 
@@ -1143,10 +1287,12 @@ export class MapDataManager {
             const nativeSymbolTyped = symbolObj as {
               layerName: string;
               locations: [Point, number][];
+              snapBox: Point[];
             };
             return new NativeSymbolLayer(
               nativeSymbolTyped.layerName,
               nativeSymbolTyped.locations,
+              nativeSymbolTyped.snapBox,
             );
           }
         });
@@ -1288,6 +1434,83 @@ export class MapDataManager {
     };
   }
 
+  getSymbolSnapSuggestions(
+    selectedWallLayers: string[],
+    selectedSymbolLayers: string[],
+    distance: number,
+  ): {
+    lines: Line[];
+    update: { layer: string; positionDeltas: Point[] }[];
+  } {
+    const symbolsToConsider = this.symbols.filter((symbolLayer) =>
+      selectedSymbolLayers.includes(symbolLayer.getLayerName()),
+    );
+    const wallsToConsider = this.sourceWalls
+      .filter((wallLayer) => selectedWallLayers.includes(wallLayer.layerName))
+      .flatMap((wallLayer) => wallLayer.segments);
+
+    const deltas: [string, ([Point, Point] | null)[]][] = symbolsToConsider.map(
+      (symbolLayer) => {
+        return [
+          symbolLayer.getLayerName(),
+          symbolLayer.getSnapPoints().map((snapPoints) => {
+            return snapPoints
+              .map((point) => {
+                const snappedPoint: Point | null = snapPointToEdges(
+                  point,
+                  wallsToConsider,
+                  distance,
+                );
+                if (snappedPoint) {
+                  return [point, snappedPoint] as [Point, Point];
+                } else {
+                  return null;
+                }
+              })
+              .reduce((acc, delta) => {
+                if (delta != null) {
+                  return delta;
+                } else {
+                  return acc;
+                }
+              }, null);
+          }),
+        ];
+      },
+    );
+
+    const lines: Line[] = deltas.flatMap(([, deltasPerInstance]) => {
+      return deltasPerInstance
+        .filter((delta) => delta != null)
+        .map((delta: [Point, Point]) => {
+          return {
+            p1: delta[0],
+            p2: delta[1],
+          } as Line;
+        });
+    });
+
+    const updateDeltas: { layer: string; positionDeltas: Point[] }[] =
+      deltas.map(([layerName, deltasPerInstance]) => {
+        const positionDeltas: Point[] = deltasPerInstance.map((delta) => {
+          if (delta != null) {
+            return {
+              x: delta[1].x - delta[0].x,
+              y: delta[1].y - delta[0].y,
+            };
+          } else {
+            return { x: 0, y: 0 };
+          }
+        });
+        return { layer: layerName, positionDeltas: positionDeltas };
+      });
+
+    return {
+      lines: lines,
+      update: updateDeltas,
+    };
+  }
+
   getAvailableWallLayers(): string[] {
     return this.sourceWalls.map((wallLayer) => wallLayer.layerName);
   }
@@ -1320,12 +1543,13 @@ export class MapDataManager {
   }
 
   applySnapUpdate(
-    update: {
+    wallUpdate: {
       wallId: number;
       newPoints: Point[];
     }[],
+    symbolUpdate: { layer: string; positionDeltas: Point[] }[],
   ): MapDataManager {
-    const op = new SnapEndsOperation(update);
+    const op = new SnapEndsOperation(wallUpdate, symbolUpdate);
     return this.applyOperation(op);
   }
 }
