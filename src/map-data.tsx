@@ -14,6 +14,7 @@ import {
   snapLineEndsToEdges,
 } from "./geometry";
 import * as d3 from "d3";
+import * as symbols from "./symbols_react";
 
 interface CadJsonBlock {
   rotation: number;
@@ -109,8 +110,8 @@ export abstract class SymbolLayer {
   }
 
   abstract filter(predicate: (location: Point) => boolean): SymbolLayer | null;
-  abstract renderSvgDefEntry(): JSX.Element[];
-  abstract renderSymbols(): JSX.Element[];
+  abstract renderSvgDefEntry(): [JSX.Element, number, number];
+  abstract renderSymbols(unitMmFactor: number): JSX.Element[];
   abstract getPositions(): { pos: Point; rotation: number }[];
 
   abstract transformPoints(transform: number[][]): SymbolLayer;
@@ -118,10 +119,36 @@ export abstract class SymbolLayer {
 
 export class NativeSymbolLayer extends SymbolLayer {
   private locations: [Point, number][]; // x, y, rotation
+  private svgSymbol: JSX.Element;
+  private unitWidth: number;
+  private unitHeight: number;
 
   constructor(layerName: string, locations: [Point, number][]) {
     super(layerName);
     this.locations = locations;
+
+    const nodeId = `symbol-cad-${layerName}`;
+    switch (layerName) {
+      case "WC":
+        this.svgSymbol = <symbols.Wc id={nodeId} key="wc" />;
+        this.unitWidth = symbols.Wc.width;
+        this.unitHeight = symbols.Wc.height;
+        break;
+      case "Urinal":
+        this.svgSymbol = <symbols.Urinal id={nodeId} key="urinal" />;
+        this.unitWidth = symbols.Urinal.width;
+        this.unitHeight = symbols.Urinal.height;
+        break;
+      case "Sink":
+        this.svgSymbol = <symbols.Sink id={nodeId} key="sink" />;
+        this.unitWidth = symbols.Sink.width;
+        this.unitHeight = symbols.Sink.height;
+        break;
+      default:
+        throw new Error(
+          `Unsupported native symbol layer: ${this.getLayerName()}`,
+        );
+    }
   }
 
   filter(predicate: (location: Point) => boolean): SymbolLayer | null {
@@ -136,37 +163,26 @@ export class NativeSymbolLayer extends SymbolLayer {
     return new NativeSymbolLayer(this.getLayerName(), filteredLocations);
   }
 
-  renderSvgDefEntry(): JSX.Element[] {
-    let color = "black";
-    switch (this.getLayerName()) {
-      case "WC":
-        color = "orange";
-        break;
-      case "Urinal":
-        color = "blue";
-        break;
-      case "Sink":
-        color = "green";
-        break;
-      default:
-        throw new Error(
-          `Unsupported native symbol layer: ${this.getLayerName()}`,
-        );
-    }
-    return [<circle key={0} r={0.1} fill={color} />];
+  renderSvgDefEntry(): [JSX.Element, number, number] {
+    return [this.svgSymbol, this.unitWidth, this.unitHeight];
   }
-  renderSymbols(): JSX.Element[] {
+  renderSymbols(unitMmFactor: number): JSX.Element[] {
     return this.locations.map((loc, idx) => {
       const [center, rotation] = loc;
 
-      const rotateTransform = `rotate(${rotation.toString()}, ${center.x.toString()}, ${center.y.toString()})`;
+      const targetWidth = this.unitWidth / unitMmFactor;
+      const targetHeight = this.unitHeight / unitMmFactor;
+      const translatedX = center.x - targetWidth / 2;
+      const translatedY = center.y - targetHeight / 2;
+      const invertedRotation = (rotation + 180) % 360;
 
+      const rotateTransform = `rotate(${invertedRotation.toString()}, ${center.x.toString()}, ${center.y.toString()})`;
       return (
         <use
           key={`symbol-native-instance-${this.getLayerName()}-${idx.toString()}-${center.x.toString()}-${center.y.toString()}`}
           href={`#symbol-cad-${this.getLayerName()}`}
-          x={center.x}
-          y={center.y}
+          x={translatedX}
+          y={translatedY}
           transform={rotateTransform}
         />
       );
@@ -182,32 +198,42 @@ export class NativeSymbolLayer extends SymbolLayer {
   transformPoints(transform: number[][]): SymbolLayer {
     const transformedLocations: [Point, number][] = this.locations.map(
       ([pos, rotation]) => {
-        const vec = [pos.x, pos.y, 1];
-        const newX =
-          transform[0][0] * vec[0] +
-          transform[0][1] * vec[1] +
-          transform[0][2] * vec[2];
-        const newY =
-          transform[1][0] * vec[0] +
-          transform[1][1] * vec[1] +
-          transform[1][2] * vec[2];
-        const w =
-          transform[2][0] * vec[0] +
-          transform[2][1] * vec[1] +
-          transform[2][2] * vec[2];
-        const newPoint: Point = { x: newX / w, y: newY / w };
-
-        const angleRad = (rotation * Math.PI) / 180;
-        const cosAngle = Math.cos(angleRad);
-        const sinAngle = Math.sin(angleRad);
-
-        const newCosAngle =
-          transform[0][0] * cosAngle + transform[0][1] * sinAngle;
-        const newSinAngle =
-          transform[1][0] * cosAngle + transform[1][1] * sinAngle;
-        const newRotation =
-          (Math.atan2(newSinAngle, newCosAngle) * 180) / Math.PI;
-
+        const newPoint = transformPoint(pos, transform);
+        const previousRotationMatrix = [
+          [
+            Math.cos((rotation * Math.PI) / 180),
+            -Math.sin((rotation * Math.PI) / 180),
+            0,
+          ],
+          [
+            Math.sin((rotation * Math.PI) / 180),
+            Math.cos((rotation * Math.PI) / 180),
+            0,
+          ],
+          [0, 0, 1],
+        ];
+        const combinedMatrix = [
+          [
+            transform[0][0] * previousRotationMatrix[0][0] +
+              transform[0][1] * previousRotationMatrix[1][0],
+            transform[0][0] * previousRotationMatrix[0][1] +
+              transform[0][1] * previousRotationMatrix[1][1],
+            transform[0][0] * previousRotationMatrix[0][2] +
+              transform[0][1] * previousRotationMatrix[1][2] +
+              transform[0][2],
+          ],
+          [
+            transform[1][0] * previousRotationMatrix[0][0] +
+              transform[1][1] * previousRotationMatrix[1][0],
+            transform[1][0] * previousRotationMatrix[0][1] +
+              transform[1][1] * previousRotationMatrix[1][1],
+            transform[1][0] * previousRotationMatrix[0][2] +
+              transform[1][1] * previousRotationMatrix[1][2] +
+              transform[1][2],
+          ],
+          [0, 0, 1],
+        ];
+        const newRotation = getRotationDegrees(combinedMatrix);
         return [newPoint, newRotation];
       },
     );
@@ -215,21 +241,52 @@ export class NativeSymbolLayer extends SymbolLayer {
   }
 }
 
+export function transformPoint(p: Point, matrix: number[][]): Point {
+  const vec = [p.x, p.y, 1];
+  const newX =
+    matrix[0][0] * vec[0] + matrix[0][1] * vec[1] + matrix[0][2] * vec[2];
+  const newY =
+    matrix[1][0] * vec[0] + matrix[1][1] * vec[1] + matrix[1][2] * vec[2];
+  const w =
+    matrix[2][0] * vec[0] + matrix[2][1] * vec[1] + matrix[2][2] * vec[2];
+  return { x: newX / w, y: newY / w };
+}
+
+export function getRotationDegrees(matrix: number[][]): number {
+  const a = matrix[0][0];
+  const b = matrix[1][0];
+  const c = matrix[0][1];
+  const d = matrix[1][1];
+
+  // Compute scales
+  let scaleX = Math.sqrt(a * a + b * b);
+
+  // Detect reflection (flip)
+  const det = a * d - b * c;
+  if (det < 0) {
+    // Flip along X axis
+    scaleX = -scaleX;
+  }
+
+  // Normalize rotation components
+  const r_a = a / scaleX;
+  const r_b = b / scaleX;
+
+  // Compute rotation in radians
+  const angleRad = Math.atan2(r_b, r_a);
+
+  // Convert to degrees
+  let angleDeg = angleRad * (180 / Math.PI);
+
+  // Normalize to [0,360)
+  if (angleDeg < 0) angleDeg += 360;
+
+  return angleDeg;
+}
 export class CadSymbolLayer extends SymbolLayer {
   private cadBlockDef: CadJsonBlockDef;
   private locations: [Point, number, number[][]][]; // x, y, rotation, matrix
   private box: Point[];
-
-  private static transformPoint(p: Point, matrix: number[][]): Point {
-    const vec = [p.x, p.y, 1];
-    const newX =
-      matrix[0][0] * vec[0] + matrix[0][1] * vec[1] + matrix[0][2] * vec[2];
-    const newY =
-      matrix[1][0] * vec[0] + matrix[1][1] * vec[1] + matrix[1][2] * vec[2];
-    const w =
-      matrix[2][0] * vec[0] + matrix[2][1] * vec[1] + matrix[2][2] * vec[2];
-    return { x: newX / w, y: newY / w };
-  }
 
   constructor(
     layerName: string,
@@ -277,9 +334,11 @@ export class CadSymbolLayer extends SymbolLayer {
 
     const locationsCombined: [Point, number, number[][]][] = locations.map(
       (loc, idx) => {
+        const rotation = getRotationDegrees(locationsMatrix[idx]);
+
         return [
-          CadSymbolLayer.transformPoint(center, locationsMatrix[idx]),
-          loc[2],
+          transformPoint(center, locationsMatrix[idx]),
+          rotation,
           locationsMatrix[idx],
         ];
       },
@@ -309,20 +368,21 @@ export class CadSymbolLayer extends SymbolLayer {
    * Entry to be inserted into the SVG defs section.
    * Referenced by actual instances via <use> elements.
    */
-  renderSvgDefEntry(): JSX.Element[] {
+  renderSvgDefEntry(): [JSX.Element, number, number] {
     const [parts] = CadSymbolLayer.renderGeometry(this.cadBlockDef.rendering);
     const partsDom = parts.map((elem, idx) => (
       // eslint-disable-next-line @eslint-react/no-array-index-key
       <Fragment key={idx}>{elem}</Fragment>
     ));
 
-    return partsDom;
+    // eslint-disable-next-line @eslint-react/no-missing-key
+    return [<g>{partsDom}</g>, 0, 0];
   }
 
   /**
    * Render <use> elements for all instances of this symbol.
    */
-  renderSymbols(): JSX.Element[] {
+  renderSymbols(unitMmFactor: number): JSX.Element[] {
     return this.locations.map((loc, idx) => {
       const [center, , matrix] = loc;
 
@@ -362,19 +422,10 @@ export class CadSymbolLayer extends SymbolLayer {
     }
 
     const transformedLocations: [Point, number, number[][]][] =
-      this.locations.map(([pos, rotation, matrix]) => {
+      this.locations.map(([pos, , matrix]) => {
         const combinedMatrix = multiplyMatrices(transform, matrix);
-        const newPos = CadSymbolLayer.transformPoint(pos, transform);
-        // calculate new rotation
-        const angleRad = (rotation * Math.PI) / 180;
-        const cosAngle = Math.cos(angleRad);
-        const sinAngle = Math.sin(angleRad);
-        const newCosAngle =
-          transform[0][0] * cosAngle + transform[0][1] * sinAngle;
-        const newSinAngle =
-          transform[1][0] * cosAngle + transform[1][1] * sinAngle;
-        const newRotation =
-          (Math.atan2(newSinAngle, newCosAngle) * 180) / Math.PI;
+        const newPos = transformPoint(pos, transform);
+        const newRotation = getRotationDegrees(combinedMatrix);
         return [newPos, newRotation, combinedMatrix];
       });
     return new CadSymbolLayer(
@@ -820,9 +871,16 @@ class CadToSvgCoordinatesOperation extends MapOperation {
 
         return new NativeSymbolLayer(
           newLayerName,
-          symbolLayer.getPositions().map(({ pos, rotation }) => {
-            return [{ x: pos.x, y: maxY - pos.y }, rotation];
-          }),
+          symbolLayer
+            .transformPoints([
+              [1, 0, 0],
+              [0, -1, maxY],
+              [0, 0, 1],
+            ])
+            .getPositions()
+            .map(({ pos, rotation }) => {
+              return [{ x: pos.x, y: pos.y }, rotation];
+            }),
         );
       });
 
@@ -900,6 +958,22 @@ export class DeletePointOperation extends MapOperation {
   }
 }
 
+export function matrixMultiply(a: number[][], b: number[][]): number[][] {
+  const result: number[][] = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      for (let k = 0; k < 3; k++) {
+        result[i][j] += a[i][k] * b[k][j];
+      }
+    }
+  }
+  return result;
+}
+
 export class SetEntryOperation extends MapOperation {
   private entryLine: [Point, Point];
 
@@ -919,52 +993,36 @@ export class SetEntryOperation extends MapOperation {
       entryEnd.y - entryStart.y,
       entryEnd.x - entryStart.x,
     );
-    const cosAngle = Math.cos(angle);
-    const sinAngle = Math.sin(angle);
+    const cosAngle = Math.cos(-angle);
+    const sinAngle = Math.sin(-angle);
 
-    const center = {
+    const transformationOrigin = {
       x: (entryStart.x + entryEnd.x) / 2,
       y: (entryStart.y + entryEnd.y) / 2,
     };
-
-    let transofrmationMatrix = [
+    const translateToOriginMatrix = [
+      [1, 0, -transformationOrigin.x],
+      [0, 1, -transformationOrigin.y],
+      [0, 0, 1],
+    ];
+    let rotationMatrix = [
       [cosAngle, -sinAngle, 0],
       [sinAngle, cosAngle, 0],
       [0, 0, 1],
     ];
-
-    const transformPoint = (
-      p: Point,
-      transofrmationMatrix: number[][],
-    ): Point => {
-      // use matrix multiplication
-      const vec = [p.x, p.y, 1];
-      const newX =
-        transofrmationMatrix[0][0] * vec[0] +
-        transofrmationMatrix[0][1] * vec[1] +
-        transofrmationMatrix[0][2] * vec[2];
-      const newY =
-        transofrmationMatrix[1][0] * vec[0] +
-        transofrmationMatrix[1][1] * vec[1] +
-        transofrmationMatrix[1][2] * vec[2];
-      const w =
-        transofrmationMatrix[2][0] * vec[0] +
-        transofrmationMatrix[2][1] * vec[1] +
-        transofrmationMatrix[2][2] * vec[2];
-      return { x: newX / w, y: newY / w };
-    };
+    // Combine translation to origin, rotation, and translation back
+    let transofrmationMatrix = matrixMultiply(
+      rotationMatrix,
+      translateToOriginMatrix,
+    );
 
     // transform all and then check if most are above or if we need to rotate 180
     let aboveCount = 0;
     let belowCount = 0;
-    let leftMost = Infinity;
-    let topMost = -Infinity;
     for (const wallLayer of sourceWalls) {
       for (const segment of wallLayer.segments) {
         for (const point of segment.points) {
           const transformed = transformPoint(point, transofrmationMatrix);
-          leftMost = Math.min(leftMost, transformed.x);
-          topMost = Math.max(topMost, transformed.y);
           if (transformed.y <= 0) {
             aboveCount += 1;
           } else {
@@ -974,17 +1032,38 @@ export class SetEntryOperation extends MapOperation {
       }
     }
 
-    const rotate180 = belowCount < aboveCount;
+    const rotate180 = belowCount > aboveCount;
     if (rotate180) {
       // update transformation matrix to include 180 rotation
-      transofrmationMatrix = [
+      rotationMatrix = [
         [-cosAngle, sinAngle, 0],
         [-sinAngle, -cosAngle, 0],
         [0, 0, 1],
       ];
+      transofrmationMatrix = matrixMultiply(
+        rotationMatrix,
+        translateToOriginMatrix,
+      );
     }
-    transofrmationMatrix[0][2] = -leftMost;
-    transofrmationMatrix[1][2] = -topMost;
+
+    // get shift
+    let leftMost = Infinity;
+    let bottomMost = Infinity;
+    for (const wallLayer of sourceWalls) {
+      for (const segment of wallLayer.segments) {
+        for (const point of segment.points) {
+          const transformed = transformPoint(point, transofrmationMatrix);
+          leftMost = Math.min(leftMost, transformed.x);
+          bottomMost = Math.min(bottomMost, transformed.y);
+        }
+      }
+    }
+    const shiftMatrix = [
+      [1, 0, -leftMost],
+      [0, 1, -bottomMost],
+      [0, 0, 1],
+    ];
+    transofrmationMatrix = matrixMultiply(shiftMatrix, transofrmationMatrix);
 
     const newSourceWalls = sourceWalls.map((wallLayer) => {
       return {

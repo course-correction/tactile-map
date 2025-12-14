@@ -3,6 +3,7 @@ import {
   ComponentType,
   ReactNode,
   RefObject,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -18,6 +19,9 @@ import {
   RemoveLayerOperation,
   SetEntryOperation,
 } from "./map-data";
+import { FinalSvg } from "./FinalSvg";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 
 function OpenCad({ onFileSelected }: { onFileSelected: (f: File) => void }) {
   function handleFileInputchange(event: ChangeEvent<HTMLInputElement>): void {
@@ -68,7 +72,8 @@ function Tools({
   onSnapEnds,
   onEntrySelect,
   onDeletePoint,
-  onNext,
+  onSave,
+  onPreview,
 }: {
   onClip: () => void;
   onSurfaceCenterline: () => void;
@@ -76,7 +81,8 @@ function Tools({
   onSnapEnds: () => void;
   onEntrySelect: () => void;
   onDeletePoint: () => void;
-  onNext: () => void;
+  onSave: () => void;
+  onPreview: () => void;
 }) {
   return (
     <div className="group pointer-events-auto fixed -right-px -bottom-px -left-px border border-gray-500 bg-white/50 p-5 backdrop-blur-[1px] transition duration-350 ease-out hover:backdrop-blur-[3px]">
@@ -87,7 +93,8 @@ function Tools({
         <Button onClick={onSnapEnds}>Snap ends</Button>
         <Button onClick={onEntrySelect}>Select Entry</Button>
         <Button onClick={onDeletePoint}>Remove Point</Button>
-        <Button onClick={onNext}>SaveJson</Button>
+        <Button onClick={onSave}>SaveJson</Button>
+        <Button onClick={onPreview}>Preview</Button>
       </div>
     </div>
   );
@@ -916,10 +923,13 @@ function CadSvg({
     const symbols = mapDataManager.renderSymbols();
 
     const symbolDefsDom = symbols.map((symbol) => {
-      return { layer: symbol.getLayerName(), node: symbol.renderSvgDefEntry() };
+      return {
+        layer: symbol.getLayerName(),
+        node: symbol.renderSvgDefEntry()[0],
+      };
     });
     const symbolInstancesDom = symbols.flatMap((symbol) => {
-      return symbol.renderSymbols();
+      return symbol.renderSymbols(1);
     });
 
     return [symbolDefsDom, symbolInstancesDom];
@@ -946,35 +956,36 @@ function CadSvg({
       </style>
       <g id="x-axes" ref={gXRef} />
       <g id="y-axes" ref={gYRef} />
-      <defs>
-        {symbolDefs
-          .filter(({ layer }) => visibleSymbolLayers.includes(layer))
-          .map(({ layer, node }) => {
-            return (
-              <g
-                className="fill-transparent stroke-black stroke-1 **:[vector-effect:non-scaling-stroke]"
-                id={`symbol-cad-${layer}`}
-                key={layer}
-              >
-                {node}
-              </g>
-            );
-          })}
-        {symbolDefs
-          .filter(({ layer }) => !visibleSymbolLayers.includes(layer))
-          .map(({ layer, node }) => {
-            return (
-              <g
-                className="fill-transparent stroke-black stroke-1 [stroke-dasharray:0,3] [stroke-linecap:round] **:[vector-effect:non-scaling-stroke]"
-                id={`symbol-cad-${layer}`}
-                key={layer}
-              >
-                {node}
-              </g>
-            );
-          })}
-      </defs>
+
       <g ref={gZoomRef}>
+        <defs>
+          {symbolDefs
+            .filter(({ layer }) => visibleSymbolLayers.includes(layer))
+            .map(({ layer, node }) => {
+              return (
+                <g
+                  className="fill-transparent stroke-black stroke-1 **:[vector-effect:non-scaling-stroke]"
+                  id={`symbol-cad-${layer}`}
+                  key={layer}
+                >
+                  {node}
+                </g>
+              );
+            })}
+          {symbolDefs
+            .filter(({ layer }) => !visibleSymbolLayers.includes(layer))
+            .map(({ layer, node }) => {
+              return (
+                <g
+                  className="fill-transparent stroke-black stroke-1 [stroke-dasharray:0,3] [stroke-linecap:round] **:[vector-effect:non-scaling-stroke]"
+                  id={`symbol-cad-${layer}`}
+                  key={layer}
+                >
+                  {node}
+                </g>
+              );
+            })}
+        </defs>
         <g fill="transparent" stroke="black" strokeWidth="1px">
           {mapDataManager.renderWalls().flatMap(({ layerName, segments }) => {
             return segments.map((polyline) => {
@@ -1118,7 +1129,8 @@ function LineEdit({
   onAddHelpline,
   onSnapEnds,
   onEditOperation,
-  onDone,
+  onSave,
+  onPreview,
 }: {
   mapDataManager: MapDataManager;
   onAddCenterline: (
@@ -1129,7 +1141,8 @@ function LineEdit({
   onAddHelpline: (helpline: [Point, Point]) => void;
   onSnapEnds: (update: { wallId: number; newPoints: Point[] }[]) => void;
   onEditOperation: (op: MapOperation) => void;
-  onDone: () => void;
+  onSave: () => void;
+  onPreview: () => void;
 }) {
   const [activeTool, setActiveTool] = useState<SelectedTool>(SelectedTool.None);
   const [visibleWallLayers, setVisibleWallLayers] = useState<string[]>(
@@ -1226,7 +1239,8 @@ function LineEdit({
           onDeletePoint={() => {
             setActiveToolWrapper(SelectedTool.DeletePoint);
           }}
-          onNext={onDone}
+          onSave={onSave}
+          onPreview={onPreview}
         />
         {companion && <ToolCompanion companion={companion} />}
       </div>
@@ -1248,9 +1262,31 @@ function saveFile(text: string, filename: string) {
   document.body.removeChild(a);
 }
 
+function saveSvg(map: MapDataManager, filename: string) {
+  const div = document.createElement("div");
+  const root = createRoot(div);
+  // eslint-disable-next-line @eslint-react/dom/no-flush-sync
+  flushSync(() => {
+    root.render(<FinalSvg mapDataManager={map} />);
+  });
+  console.log(div.innerHTML);
+  const blob = new Blob([div.innerHTML]);
+  const file = new File([blob], filename, {
+    type: "image/svg+xml",
+  });
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 export function App() {
   const [cadFile, setCadFile] = useState<File>();
   const [mapDataManager, setMapDataManager] = useState<MapDataManager>();
+  const [previewMode, setPreviewMode] = useState<boolean>(false);
 
   useEffect(() => {
     if (!cadFile) {
@@ -1286,7 +1322,7 @@ export function App() {
 
   return (
     <div>
-      {mapDataManager && (
+      {mapDataManager && !previewMode && (
         <LineEdit
           mapDataManager={mapDataManager}
           onAddCenterline={(
@@ -1307,11 +1343,26 @@ export function App() {
           onEditOperation={(op) => {
             setMapDataManager(mapDataManager.applyOperation(op));
           }}
-          onDone={() => {
+          onSave={() => {
             const exportData = mapDataManager.saveToJson();
             saveFile(exportData, "map.json");
           }}
+          onPreview={() => {
+            setPreviewMode((prev) => !prev);
+          }}
         />
+      )}
+      {mapDataManager && previewMode && (
+        <div>
+          <Button
+            onClick={() => {
+              saveSvg(mapDataManager, "map.svg");
+            }}
+          >
+            Save SVG
+          </Button>
+          <FinalSvg mapDataManager={mapDataManager} />
+        </div>
       )}
       <div className="pointer-events-none fixed grid h-dvh w-dvw">
         {!mapDataManager && (
