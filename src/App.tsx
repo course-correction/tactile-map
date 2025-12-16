@@ -3,7 +3,6 @@ import {
   ComponentType,
   ReactNode,
   RefObject,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -18,6 +17,7 @@ import {
   MapOperation,
   RemoveLayerOperation,
   SetEntryOperation,
+  SymbolReplaceOperation,
 } from "./map-data";
 import { FinalSvg } from "./FinalSvg";
 import { flushSync } from "react-dom";
@@ -483,6 +483,7 @@ function HelperlineTool({
             setFirstPoint(p);
           } else {
             const res: [Point, Point] = [firstPoint, p];
+            setFirstPoint(null);
             onAdd(res);
           }
         }}
@@ -562,7 +563,7 @@ function SnapEndsTool({
   ) => void;
   setCompanion: (companion: CompanionDescriptor) => void;
 }) {
-  const [distance, setDistance] = useState<number>(5);
+  const [distance, setDistance] = useState<number>(0.025);
 
   const { subtracted, added, update } = useMemo(() => {
     return mapDataManager.getWallSnapSuggestions(selectedLayers, distance);
@@ -980,12 +981,18 @@ function CadSvg({
   const [symbolDefs, symbolInstances] = useMemo(() => {
     const symbols = mapDataManager.renderSymbols();
 
-    const symbolDefsDom = symbols.map((symbol) => {
-      return {
-        layer: symbol.getLayerName(),
-        node: symbol.renderSvgDefEntry()[0],
-      };
-    });
+    const symbolDefsDom = symbols
+      .map((symbol) => {
+        return {
+          layer: symbol.getLayerName(),
+          nodes: symbol.renderSvgDefEntry(),
+        };
+      })
+      .flatMap(({ layer, nodes }) => {
+        return nodes[0].map((node) => {
+          return { layer: layer, node: node };
+        });
+      });
     const symbolInstancesDom = symbols.flatMap((symbol) => {
       return symbol.renderSymbols(1);
     });
@@ -1238,7 +1245,6 @@ function LineEdit({
           face: Poly,
         ) => {
           onAddCenterline(centerlines, face);
-          setActiveToolWrapper(SelectedTool.None);
         }}
         onClipResult={(clipPoly: Poly) => {
           onClipResult(clipPoly);
@@ -1246,7 +1252,6 @@ function LineEdit({
         }}
         onAddHelpline={(helpline: [Point, Point]) => {
           onAddHelpline(helpline);
-          setActiveToolWrapper(SelectedTool.None);
         }}
         onSnapEnds={(wallUpdate, symbolUpdate) => {
           onSnapEnds(wallUpdate, symbolUpdate);
@@ -1255,6 +1260,9 @@ function LineEdit({
         onSelectEntry={(line: [Point, Point]) => {
           const op = new SetEntryOperation(line);
           onEditOperation(op);
+          if (!visibleSymbolLayers.includes("Entriy")) {
+            setVisibleSymbolLayers([...visibleSymbolLayers, "Entry"]);
+          }
           setActiveToolWrapper(SelectedTool.None);
         }}
         onDeletePoint={(op: DeletePointOperation) => {
@@ -1412,6 +1420,9 @@ export function App() {
             saveFile(exportData, "map.json");
           }}
           onPreview={() => {
+            setMapDataManager(
+              mapDataManager.applyOperation(new SymbolReplaceOperation()),
+            );
             setPreviewMode((prev) => !prev);
           }}
         />

@@ -1,10 +1,10 @@
 import * as React from "react";
 import type { SVGProps } from "react";
-const SvgWc = (props: SVGProps<SVGSVGElement>) => <symbol viewBox="0 0 7 12" {...props}><path d="M.5.5h6V2h-2v1.5s2 1.5 2 4-1.5 4-3 4-3-1.5-3-4 2-4 2-4V2h-2z" style={{
+const Wc = (props: SVGProps<SVGSVGElement>) => <symbol viewBox="0 0 8.75 12.750223" overflow="visible" {...props}><path d="M.375.375h8v1.3h-1.94c-1.688 0-.484 1.7-.484 1.7s2.424 1.8 2.424 4.3-1.767 4.674-4 4.7-4-2.2-4-4.7 2.667-4.3 2.667-4.3.962-1.7-.728-1.7H.375Z" style={{
     fill: "#000",
     fillOpacity: 1,
     stroke: "#000",
-    strokeWidth: 1,
+    strokeWidth: 0.75,
     strokeLinecap: "butt",
     strokeLinejoin: "round",
     strokeDasharray: "none",
@@ -12,6 +12,6 @@ const SvgWc = (props: SVGProps<SVGSVGElement>) => <symbol viewBox="0 0 7 12" {..
     strokeOpacity: 1,
     paintOrder: "stroke fill markers"
   }} /></symbol>;
-SvgWc.width = 7;
-SvgWc.height = 12;
-export default SvgWc;
+Wc.width = 8.75;
+Wc.height = 12.750223;
+export default Wc;

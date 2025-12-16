@@ -1,3 +1,7 @@
+export { default as P0537X30 } from './P0537X30'
 export { default as Sink } from './Sink'
+export { default as SinkBoth } from './SinkBoth'
+export { default as SinkEnd } from './SinkEnd'
+export { default as SinkStart } from './SinkStart'
 export { default as Urinal } from './Urinal'
 export { default as Wc } from './Wc'

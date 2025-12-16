@@ -111,8 +111,11 @@ export abstract class SymbolLayer {
   }
 
   abstract filter(predicate: (location: Point) => boolean): SymbolLayer | null;
-  abstract renderSvgDefEntry(): [JSX.Element, number, number];
-  abstract renderSymbols(unitMmFactor: number): JSX.Element[];
+  abstract renderSvgDefEntry(): [JSX.Element[], number, number];
+  abstract renderSymbols(
+    unitMmFactor: number,
+    offsetMm?: number,
+  ): JSX.Element[];
   abstract getPositions(): { pos: Point; rotation: number }[];
   abstract getSnapPoints(): Point[][];
   abstract getOriginBox(): Point[];
@@ -123,7 +126,7 @@ export abstract class SymbolLayer {
 
 export class NativeSymbolLayer extends SymbolLayer {
   private locations: [Point, number][]; // x, y, rotation
-  private svgSymbol: JSX.Element;
+  private svgSymbol: JSX.Element[];
   private snapBox: Point[];
   private unitWidth: number;
   private unitHeight: number;
@@ -140,19 +143,29 @@ export class NativeSymbolLayer extends SymbolLayer {
     const nodeId = `symbol-cad-${layerName}`;
     switch (layerName) {
       case "WC":
-        this.svgSymbol = <symbols.Wc id={nodeId} key="wc" />;
+        this.svgSymbol = [<symbols.Wc id={nodeId} key="wc" />];
         this.unitWidth = symbols.Wc.width;
         this.unitHeight = symbols.Wc.height;
         break;
       case "Urinal":
-        this.svgSymbol = <symbols.Urinal id={nodeId} key="urinal" />;
+        this.svgSymbol = [<symbols.Urinal id={nodeId} key="urinal" />];
         this.unitWidth = symbols.Urinal.width;
         this.unitHeight = symbols.Urinal.height;
         break;
       case "Sink":
-        this.svgSymbol = <symbols.Sink id={nodeId} key="sink" />;
+        this.svgSymbol = [
+          <symbols.Sink id={nodeId} key="sink" />,
+          <symbols.SinkStart id={`${nodeId}-start`} key="sink-start" />,
+          <symbols.SinkBoth id={`${nodeId}-both`} key="sink-both" />,
+          <symbols.SinkEnd id={`${nodeId}-end`} key="sink-end" />,
+        ];
         this.unitWidth = symbols.Sink.width;
         this.unitHeight = symbols.Sink.height;
+        break;
+      case "Entry":
+        this.svgSymbol = [<symbols.P0537X30 id={nodeId} key="entry" />];
+        this.unitWidth = symbols.P0537X30.width;
+        this.unitHeight = symbols.P0537X30.height;
         break;
       default:
         throw new Error(
@@ -177,26 +190,138 @@ export class NativeSymbolLayer extends SymbolLayer {
     );
   }
 
-  renderSvgDefEntry(): [JSX.Element, number, number] {
-    return [this.svgSymbol, this.unitWidth, this.unitHeight];
+  renderSvgDefEntry(): [JSX.Element[], number, number] {
+    return [
+      // eslint-disable-next-line @eslint-react/no-missing-key
+      this.svgSymbol,
+      this.unitWidth,
+      this.unitHeight,
+    ];
   }
-  renderSymbols(unitMmFactor: number): JSX.Element[] {
-    return this.locations.map((loc, idx) => {
-      const [center, rotation] = loc;
+  renderSymbols(unitMmFactor: number, offsetMm?: number): JSX.Element[] {
+    enum Overlap {
+      None,
+      Start,
+      Both,
+      End,
+    }
 
-      const targetWidth = this.unitWidth / unitMmFactor;
-      const targetHeight = this.unitHeight / unitMmFactor;
-      const translatedX = center.x - targetWidth / 2;
-      const translatedY = center.y - targetHeight / 2;
+    const targetWidth = this.unitWidth / unitMmFactor;
+    const targetHeight = this.unitHeight / unitMmFactor;
+
+    // for each location compare poistion via unitWidth/height to others to see if overlapping
+    // rotate bounding box based on rotation
+    // set flag map if overlapping on start (pre rotate left) or end (pre rotate right)
+
+    const boundingBoxesRotated: Poly[] = this.locations.map(
+      ([posCenterTop, rotation]) => {
+        // rotate unit box around center
+        const center = {
+          x: posCenterTop.x,
+          y: posCenterTop.y + targetHeight / 2,
+        };
+        const invertedRotation = (rotation + 180) % 360;
+        const box = [
+          { x: -targetWidth / 2, y: -targetHeight / 4 },
+          { x: targetWidth / 2, y: -targetHeight / 4 },
+          { x: targetWidth / 2, y: targetHeight / 4 },
+          { x: -targetWidth / 2, y: targetHeight / 4 },
+        ];
+        const rotated = box.map((corner) => {
+          const angleRad = (invertedRotation * Math.PI) / 180;
+          const rotatedX =
+            corner.x * Math.cos(angleRad) - corner.y * Math.sin(angleRad);
+          const rotatedY =
+            corner.x * Math.sin(angleRad) + corner.y * Math.cos(angleRad);
+          return { x: rotatedX + center.x, y: rotatedY + center.y };
+        });
+        return { points: rotated, closed: true };
+      },
+    );
+
+    const overlaps: Overlap[] = boundingBoxesRotated.map(() => Overlap.None);
+    for (let idxA = 0; idxA < boundingBoxesRotated.length; idxA++) {
+      const boxA = boundingBoxesRotated[idxA];
+      for (let idxB = 0; idxB < boundingBoxesRotated.length; idxB++) {
+        if (idxA === idxB) {
+          continue;
+        }
+        const boxB = boundingBoxesRotated[idxB];
+        // check if any corner of boxA is inside boxB
+        const [posCenterTopA, rotationA] = this.locations[idxA];
+        const angleRadA = (rotationA * Math.PI) / 180;
+        const centerA = {
+          x: posCenterTopA.x,
+          y: posCenterTopA.y + targetHeight / 2,
+        };
+        boxB.points.forEach((corner) => {
+          if (in_poly(corner, boxA)) {
+            const localCornerA = {
+              x: corner.x - centerA.x,
+              y: corner.y - centerA.y,
+            };
+
+            const rotatedLocalXA =
+              localCornerA.x * Math.cos(-angleRadA) -
+              localCornerA.y * Math.sin(-angleRadA);
+            if (rotatedLocalXA < 0) {
+              // start
+              if (overlaps[idxA] === Overlap.End) {
+                overlaps[idxA] = Overlap.Both;
+              } else if (overlaps[idxA] === Overlap.None) {
+                overlaps[idxA] = Overlap.Start;
+              }
+            } else {
+              // end
+              if (overlaps[idxA] === Overlap.Start) {
+                overlaps[idxA] = Overlap.Both;
+              } else if (overlaps[idxA] === Overlap.None) {
+                overlaps[idxA] = Overlap.End;
+              }
+            }
+          }
+        });
+      }
+    }
+
+    return this.locations.map((loc, idx) => {
+      const [centerTop, rotation] = loc;
       const invertedRotation = (rotation + 180) % 360;
 
-      const rotateTransform = `rotate(${invertedRotation.toString()}, ${center.x.toString()}, ${center.y.toString()})`;
+      const heightOffset = { x: -targetWidth / 2, y: 0 };
+      if (offsetMm !== undefined) {
+        const offsetUnits = offsetMm / unitMmFactor;
+        heightOffset.y += offsetUnits;
+      }
+
+      const translated: Point = {
+        x: centerTop.x + heightOffset.x,
+        y: centerTop.y + heightOffset.y,
+      };
+
+      let hrefId = `#symbol-cad-${this.getLayerName()}`;
+      switch (overlaps[idx]) {
+        case Overlap.Start:
+          hrefId += "-start";
+          break;
+        case Overlap.Both:
+          hrefId += "-both";
+          break;
+        case Overlap.End:
+          hrefId += "-end";
+          break;
+        case Overlap.None:
+          // no change
+          break;
+      }
+
+      const rotateTransform = `rotate(${invertedRotation.toString()}, ${centerTop.x.toString()}, ${centerTop.y.toString()})`;
       return (
         <use
-          key={`symbol-native-instance-${this.getLayerName()}-${idx.toString()}-${center.x.toString()}-${center.y.toString()}`}
-          href={`#symbol-cad-${this.getLayerName()}`}
-          x={translatedX}
-          y={translatedY}
+          key={`symbol-native-instance-${this.getLayerName()}-${idx.toString()}-${centerTop.x.toString()}-${centerTop.y.toString()}`}
+          href={hrefId}
+          x={translated.x}
+          y={translated.y}
           transform={rotateTransform}
         />
       );
@@ -422,7 +547,7 @@ export class CadSymbolLayer extends SymbolLayer {
    * Entry to be inserted into the SVG defs section.
    * Referenced by actual instances via <use> elements.
    */
-  renderSvgDefEntry(): [JSX.Element, number, number] {
+  renderSvgDefEntry(): [JSX.Element[], number, number] {
     const [parts] = CadSymbolLayer.renderGeometry(this.cadBlockDef.rendering);
     const partsDom = parts.map((elem, idx) => (
       // eslint-disable-next-line @eslint-react/no-array-index-key
@@ -430,7 +555,7 @@ export class CadSymbolLayer extends SymbolLayer {
     ));
 
     // eslint-disable-next-line @eslint-react/no-missing-key
-    return [<g>{partsDom}</g>, 0, 0];
+    return [[<g>{partsDom}</g>], 0, 0];
   }
 
   /**
@@ -941,6 +1066,78 @@ export class SnapEndsOperation extends MapOperation {
   }
 }
 
+export class SymbolReplaceOperation extends MapOperation {
+  do(
+    sourceWalls: WallLayer[],
+    symbolsCad: SymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] } {
+    const nativeReplacementMap = new Map<string, string>([
+      ["WC1_45_65", "WC"],
+      ["URI_35-5_40", "Urinal"],
+      ["WB1_50_45", "Sink"],
+    ]);
+    const convertedNativeSymbolLayers = symbolsCad
+      .filter((symbolLayer) =>
+        nativeReplacementMap.has(symbolLayer.getLayerName()),
+      )
+      .map((symbolLayer) => {
+        let newLayerName = "";
+        switch (symbolLayer.getLayerName()) {
+          case "WC1_45_65":
+            newLayerName = "WC";
+            break;
+          case "URI_35-5_40":
+            newLayerName = "Urinal";
+            break;
+          case "WB1_50_45":
+            newLayerName = "Sink";
+            break;
+          default:
+            throw new Error(
+              `Unsupported CAD symbol layer name: ${symbolLayer.getLayerName()}`,
+            );
+        }
+
+        const [min, max] = symbolLayer.getOriginBox().reduce<[number, number]>(
+          (acc, point) => {
+            if (point.y < acc[0]) {
+              acc[0] = point.y;
+            }
+            if (point.y > acc[1]) {
+              acc[1] = point.y;
+            }
+            return acc;
+          },
+          [Infinity, -Infinity],
+        );
+
+        const heightOffset = (max - min) / 2;
+
+        return new NativeSymbolLayer(
+          newLayerName,
+          symbolLayer.getPositions().map(({ pos, rotation }) => {
+            // adjust from center, center to center bottom by adding rotation-aware offset
+            const offsetX =
+              heightOffset * Math.sin((rotation * Math.PI) / 180) || 0;
+            const offsetY =
+              heightOffset * Math.cos((rotation * Math.PI) / 180) || 0;
+
+            return [{ x: pos.x - offsetX, y: pos.y + offsetY }, rotation];
+          }),
+          symbolLayer.getOriginBox(),
+        );
+      });
+    const nativeSymbolLayers = [
+      ...convertedNativeSymbolLayers,
+      ...symbolsCad,
+    ].filter((layer) =>
+      ["WC", "Entry", "Sink", "Urinal"].includes(layer.getLayerName()),
+    );
+
+    return { sourceWalls, symbolsCad: nativeSymbolLayers };
+  }
+}
+
 class CadToSvgCoordinatesOperation extends MapOperation {
   do(
     sourceWalls: WallLayer[],
@@ -972,65 +1169,16 @@ class CadToSvgCoordinatesOperation extends MapOperation {
       };
     });
 
-    const nativeReplacementMap = new Map<string, string>([
-      ["WC1_45_65", "WC"],
-      ["URI_35-5_40", "Urinal"],
-      ["WB1_50_45", "Sink"],
-    ]);
-
-    const symbolsCadFlipped: SymbolLayer[] = cadSymbolLayers
-      .filter(
-        (symbolLayer) => !nativeReplacementMap.has(symbolLayer.getLayerName()),
-      )
-      .map((symbolLayer) => {
+    const symbolsCadFlipped: SymbolLayer[] = cadSymbolLayers.map(
+      (symbolLayer) => {
         return symbolLayer.transformPoints([
           [1, 0, 0],
           [0, -1, maxY],
           [0, 0, 1],
         ]);
-      });
-
-    const nativeSymbolLayers = cadSymbolLayers
-      .filter((symbolLayer) =>
-        nativeReplacementMap.has(symbolLayer.getLayerName()),
-      )
-      .map((symbolLayer) => {
-        let newLayerName = "";
-        switch (symbolLayer.getLayerName()) {
-          case "WC1_45_65":
-            newLayerName = "WC";
-            break;
-          case "URI_35-5_40":
-            newLayerName = "Urinal";
-            break;
-          case "WB1_50_45":
-            newLayerName = "Sink";
-            break;
-          default:
-            throw new Error(
-              `Unsupported CAD symbol layer name: ${symbolLayer.getLayerName()}`,
-            );
-        }
-
-        return new NativeSymbolLayer(
-          newLayerName,
-          symbolLayer
-            .transformPoints([
-              [1, 0, 0],
-              [0, -1, maxY],
-              [0, 0, 1],
-            ])
-            .getPositions()
-            .map(({ pos, rotation }) => {
-              return [{ x: pos.x, y: pos.y }, rotation];
-            }),
-          symbolLayer.getOriginBox(),
-        );
-      });
-
-    const newSymbolLayers = [...symbolsCadFlipped, ...nativeSymbolLayers];
-
-    return { sourceWalls: wallsYFlipped, symbolsCad: newSymbolLayers };
+      },
+    );
+    return { sourceWalls: wallsYFlipped, symbolsCad: symbolsCadFlipped };
   }
 }
 
@@ -1224,9 +1372,33 @@ export class SetEntryOperation extends MapOperation {
       };
     });
 
+    const entryCenterTransformed = transformPoint(
+      {
+        x: (this.entryLine[0].x + this.entryLine[1].x) / 2,
+        y: (this.entryLine[0].y + this.entryLine[1].y) / 2,
+      },
+      transofrmationMatrix,
+    );
+
     const newSymbolsCad = symbolsCad.map((symbolLayer) => {
       return symbolLayer.transformPoints(transofrmationMatrix);
     });
+
+    // add entry symbol at transformed position
+    const existingEntrySymbolLayer = newSymbolsCad.find(
+      (layer) => layer.getLayerName() === "Entry",
+    );
+    const existingEntriesPositions: [Point, number][] = existingEntrySymbolLayer
+      ? existingEntrySymbolLayer.getPositions().map(({ pos, rotation }) => {
+          return [pos, rotation];
+        })
+      : [];
+    const entrySymbolLayer = new NativeSymbolLayer(
+      "Entry",
+      [[entryCenterTransformed, 180], ...existingEntriesPositions],
+      [],
+    );
+    newSymbolsCad.push(entrySymbolLayer);
 
     return { sourceWalls: newSourceWalls, symbolsCad: newSymbolsCad };
   }

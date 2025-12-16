@@ -1,16 +1,14 @@
 import { cloneElement, useMemo } from "react";
 import { MapDataManager } from "./map-data";
 import * as d3 from "d3";
-const sinkIconUrl = new URL("./symbols/sink.svg", import.meta.url);
-const urinalIconUrl = new URL("./symbols/urinal.svg", import.meta.url);
-const wcIconUrl = new URL("./symbols/wc.svg", import.meta.url);
 
 export function FinalSvg({
   mapDataManager,
 }: {
   mapDataManager: MapDataManager;
 }) {
-  const [minX, minY, width, height] = useMemo(() => {
+  // eslint-disable-next-line prefer-const
+  let [minX, minY, width, height] = useMemo(() => {
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -28,28 +26,47 @@ export function FinalSvg({
     return [minX, minY, maxX - minX, maxY - minY];
   }, [mapDataManager]);
 
-  const unitMm = 20.0
+  const unitMm = 19.0;
 
-  const physicalWidthMm = width * unitMm;
-  const physicalHeightMm = height * unitMm;
+  height += 6.0 / unitMm; // extra space for entry arrow
 
   const wallThicknessMm = 1.5;
   const wallThicknessUnits = wallThicknessMm / unitMm;
 
+  // add wall thickness to viewbox
+  const extraThicknessUnits = wallThicknessUnits / 2;
+  const viewBoxMinX = minX - extraThicknessUnits;
+  const viewBoxMinY = minY - extraThicknessUnits;
+  const viewBoxWidth = width + extraThicknessUnits * 2;
+  const viewBoxHeight = height + extraThicknessUnits * 2;
+  const physicalWidthMm = viewBoxWidth * unitMm;
+  const physicalHeightMm = viewBoxHeight * unitMm;
+
+  const offsetMmMargin = 3.0 + wallThicknessMm / 2;
+  const offsetMmWall = wallThicknessMm / 2;
+  const symbolOffsetMm = new Map<string, number>([
+    ["WC", offsetMmMargin],
+    ["Urinal", offsetMmMargin],
+    ["Sink", offsetMmWall],
+    ["Entry", offsetMmWall],
+  ]);
 
   return (
     <svg
-      viewBox={`${minX.toString()} ${minY.toString()} ${width.toString()} ${height.toString()} `}
+      viewBox={`${viewBoxMinX.toString()} ${viewBoxMinY.toString()} ${viewBoxWidth.toString()} ${viewBoxHeight.toString()} `}
       width={`${physicalWidthMm.toString()}mm`}
       height={`${physicalHeightMm.toString()}mm`}
     >
       <defs>
-        {mapDataManager.renderSymbols().map((symbolLayer) => {
-          const [node, unitWidth, unitHeight] = symbolLayer.renderSvgDefEntry();
-          const width = (unitWidth / unitMm).toString();
-          const height = (unitHeight / unitMm).toString();
-          // eslint-disable-next-line @eslint-react/no-clone-element
-          return cloneElement(node, { width, height}); // todo add context for scaling
+        {mapDataManager.renderSymbols().flatMap((symbolLayer) => {
+          const [nodes, unitWidth, unitHeight] =
+            symbolLayer.renderSvgDefEntry();
+          return nodes.map((node) => {
+            const width = (unitWidth / unitMm).toString();
+            const height = (unitHeight / unitMm).toString();
+            // eslint-disable-next-line @eslint-react/no-clone-element
+            return cloneElement(node, { width, height }); // todo add context for scaling
+          });
         })}
       </defs>
       <g fill="none">
@@ -68,7 +85,10 @@ export function FinalSvg({
             return (
               <path
                 key={polyline.id}
-                stroke="black" strokeWidth={wallThicknessUnits} strokeLinecap="round" strokeLinejoin="round"
+                stroke="black"
+                strokeWidth={wallThicknessUnits}
+                strokeLinecap="round"
+                strokeLinejoin="round"
                 d={path.toString()}
               />
             );
@@ -77,9 +97,12 @@ export function FinalSvg({
       </g>
       <g fill="none">
         {mapDataManager.renderSymbols().flatMap((symbolLayer) => {
-          return symbolLayer.renderSymbols(unitMm);
-        }
-      )}
+          const offsetMmForLayer = symbolOffsetMm.get(
+            symbolLayer.getLayerName(),
+          );
+
+          return symbolLayer.renderSymbols(unitMm, offsetMmForLayer);
+        })}
       </g>
     </svg>
   );

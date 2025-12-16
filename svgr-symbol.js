@@ -4,19 +4,70 @@ module.exports = function symbolTemplate(
 ) {
   let width = "";
   let height = "";
+  let widthStr = "";
+  let heightStr = "";
 
   // Extract width and height from the original <svg> if present
   jsx.openingElement.attributes.forEach((attr) => {
     if (attr.type === "JSXAttribute") {
-      if (attr.name.name === "viewBox" && attr.value.type === "StringLiteral") {
-        const viewBoxValues = attr.value.value.split(" ");
-        if (viewBoxValues.length === 4) {
-          width = viewBoxValues[2];
-          height = viewBoxValues[3];
+      if (attr.name.name === "width") {
+        if (attr.value.type === "StringLiteral") {
+          widthStr = attr.value.value;
+        } else if (attr.value.type === "JSXExpressionContainer") {
+          widthStr = attr.value.expression.value.toString();
+        }
+      }
+      if (attr.name.name === "height") {
+        if (attr.value.type === "StringLiteral") {
+          heightStr = attr.value.value;
+        } else if (attr.value.type === "JSXExpressionContainer") {
+          heightStr = attr.value.expression.value.toString();
         }
       }
     }
   });
+
+  const absoluteLengths = {
+    // relative to px
+    cm: 96 / 2.54,
+    mm: 96 / 25.4,
+    in: 96,
+    pt: 4 / 3,
+    pc: 16,
+    px: 1,
+  };
+
+  // convert to mm
+  if (widthStr.endsWith("mm")) {
+    width = parseFloat(widthStr.slice(0, -2)).toString();
+  } else {
+    for (const [unit, factor] of Object.entries(absoluteLengths)) {
+      if (widthStr.endsWith(unit)) {
+        width = (
+          parseFloat(widthStr.slice(0, -unit.length)) *
+          factor *
+          (25.4 / 96)
+        ).toString();
+        break;
+      }
+    }
+  }
+
+  if (heightStr.endsWith("mm")) {
+    height = parseFloat(heightStr.slice(0, -2)).toString();
+  } else {
+    for (const [unit, factor] of Object.entries(absoluteLengths)) {
+      if (heightStr.endsWith(unit)) {
+        height = (
+          parseFloat(widthStr.slice(0, -unit.length)) *
+          factor *
+          (25.4 / 96)
+        ).toString();
+        break;
+      }
+    }
+  }
+
   // Replace the outer <svg> with <symbol> and keep viewBox
   const modifiedJsx =
     jsx.openingElement.name.name === "svg"
@@ -26,13 +77,15 @@ module.exports = function symbolTemplate(
             ...jsx.openingElement,
             name: { type: "JSXIdentifier", name: "symbol" },
             attributes: [
-              // keep existing attributes like viewBox, width, height
               ...jsx.openingElement.attributes
                 .filter((attr) => attr.type === "JSXAttribute")
-                .filter(
-                  (attr) =>
-                    !["width", "height", "xmlns"].includes(attr.name.name),
-                ),
+                .filter((attr) => ["viewBox"].includes(attr.name.name)),
+              // overflow visible
+              {
+                type: "JSXAttribute",
+                name: { type: "JSXIdentifier", name: "overflow" },
+                value: { type: "StringLiteral", value: "visible" },
+              },
               // add {...props} at the end
               {
                 type: "JSXSpreadAttribute",
@@ -47,15 +100,17 @@ module.exports = function symbolTemplate(
         }
       : jsx;
 
+  const name = componentName.replace(/^Svg/, "");
+
   return tpl`
     import * as React from "react";
     import type { SVGProps } from "react";
     
-    const ${componentName} = (${props}) => ${modifiedJsx};
+    const ${name} = (${props}) => ${modifiedJsx};
     
-    ${componentName}.width = ${width};
-    ${componentName}.height = ${height};
+    ${name}.width = ${width.toString()};
+    ${name}.height = ${height.toString()};
     
-    export default ${componentName};
+    export default ${name};
   `;
 };
