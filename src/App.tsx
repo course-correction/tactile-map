@@ -1271,6 +1271,9 @@ function LineEdit({
         }}
         onAddHelpline={(helpline: [Point, Point]) => {
           onAddHelpline(helpline);
+          if (!visibleWallLayers.includes("Helplines")) {
+            setVisibleWallLayers([...visibleWallLayers, "Helplines"]);
+          }
         }}
         onSnapEnds={(wallUpdate, symbolUpdate) => {
           onSnapEnds(wallUpdate, symbolUpdate);
@@ -1279,7 +1282,7 @@ function LineEdit({
         onSelectEntry={(line: [Point, Point]) => {
           const op = new SetEntryOperation(line);
           onEditOperation(op);
-          if (!visibleSymbolLayers.includes("Entriy")) {
+          if (!visibleSymbolLayers.includes("Entry")) {
             setVisibleSymbolLayers([...visibleSymbolLayers, "Entry"]);
           }
           setActiveToolWrapper(SelectedTool.None);
