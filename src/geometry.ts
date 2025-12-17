@@ -122,6 +122,52 @@ export class PointSet {
   }
 }
 
+export class PointSetId {
+  pointSet = new Map2<number, number, [Point, number, number]>(); // rep1, rep2 -> [Point, segmentId, pointIndex]
+
+  private getPointRepr(p: Point): [number, number] {
+    return [Math.round(p.x * 1e9 + 1e-6), Math.round(p.y * 1e9 + 1e-6)];
+  }
+
+  constructor(
+    data?: Iterable<{ point: Point; segmentId: number; pointIndex: number }>,
+  ) {
+    if (data) {
+      for (const p of data) {
+        this.set(p);
+      }
+    }
+  }
+
+  set(p: { point: Point; segmentId: number; pointIndex: number }): void {
+    const [a, b] = this.getPointRepr(p.point);
+    this.pointSet.set(a, b, [p.point, p.segmentId, p.pointIndex]);
+  }
+
+  delete(p: Point): boolean {
+    const [a, b] = this.getPointRepr(p);
+    return this.pointSet.delete(a, b);
+  }
+
+  [Symbol.iterator](): IterableIterator<{
+    point: Point;
+    segmentId: number;
+    pointIndex: number;
+  }> {
+    return this.values();
+  }
+
+  *values(): IterableIterator<{
+    point: Point;
+    segmentId: number;
+    pointIndex: number;
+  }> {
+    for (const v of this.pointSet.values()) {
+      yield { point: v[0], segmentId: v[1], pointIndex: v[2] };
+    }
+  }
+}
+
 function lineGetOrth(l: Line): Point {
   return { x: l.p2.y - l.p1.y, y: l.p1.x - l.p2.x };
 }

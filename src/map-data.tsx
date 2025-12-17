@@ -1250,6 +1250,50 @@ export class DeletePointOperation extends MapOperation {
   }
 }
 
+export class MovePointOperation extends MapOperation {
+  private polyId: number;
+  private pointIndex: number;
+  private newPosition: Point;
+  constructor(polyId: number, pointIndex: number, newPosition: Point) {
+    super();
+    this.polyId = polyId;
+    this.pointIndex = pointIndex;
+    this.newPosition = newPosition;
+  }
+
+  do(
+    sourceWalls: WallLayer[],
+    symbolsCad: SymbolLayer[],
+  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] } {
+    const newSourceWalls = sourceWalls.map((wallLayer) => {
+      return {
+        layerName: wallLayer.layerName,
+        segments: wallLayer.segments.map((segment) => {
+          if (segment.id === this.polyId) {
+            const newPoints = segment.points.map((point, idx) => {
+              if (idx === this.pointIndex) {
+                return this.newPosition;
+              } else {
+                return point;
+              }
+            });
+
+            return {
+              id: segment.id,
+              closed: segment.closed,
+              points: newPoints,
+            };
+          } else {
+            return segment;
+          }
+        }),
+      };
+    });
+
+    return { sourceWalls: newSourceWalls, symbolsCad };
+  }
+}
+
 export function matrixMultiply(a: number[][], b: number[][]): number[][] {
   const result: number[][] = [
     [0, 0, 0],

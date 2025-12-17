@@ -10,11 +10,12 @@ import {
 } from "react";
 import * as d3 from "d3";
 import * as modD3Axis from "./mod-d3-axis";
-import { Line, Point, PointSet, Poly } from "./geometry";
+import { Line, Point, PointSet, PointSetId, Poly } from "./geometry";
 import {
   DeletePointOperation,
   MapDataManager,
   MapOperation,
+  MovePointOperation,
   RemoveLayerOperation,
   SetEntryOperation,
   SymbolReplaceOperation,
@@ -48,17 +49,25 @@ function OpenCad({ onFileSelected }: { onFileSelected: (f: File) => void }) {
 function Button({
   children,
   onClick,
+  pressed = false,
 }: {
   children: ReactNode;
   onClick: () => void;
+  pressed?: boolean;
 }) {
+  const className =
+    "cursor-pointer p-2 text-lg text-black outline outline-offset-0 outline-gray-500 transition  group-hover:outline-black hover:outline-2 hover:-outline-offset-1 hover:outline-black";
+  const bgClass = pressed
+    ? "bg-blue-300/80 group-hover:bg-blue-300"
+    : "bg-white/80 group-hover:bg-white";
+
   return (
     <button
       onClick={() => {
         onClick();
       }}
       type="button"
-      className="cursor-pointer bg-white/80 p-2 text-lg text-black outline outline-offset-0 outline-gray-500 transition group-hover:bg-white group-hover:outline-black hover:outline-2 hover:-outline-offset-1 hover:outline-black"
+      className={`${className} ${bgClass}`}
     >
       {children}
     </button>
@@ -66,33 +75,70 @@ function Button({
 }
 
 function Tools({
+  activeTool,
   onClip,
   onSurfaceCenterline,
   onHelperline,
   onSnapEnds,
   onEntrySelect,
   onDeletePoint,
+  onMovePoint,
   onSave,
   onPreview,
 }: {
+  activeTool: SelectedTool;
   onClip: () => void;
   onSurfaceCenterline: () => void;
   onHelperline: () => void;
   onSnapEnds: () => void;
   onEntrySelect: () => void;
   onDeletePoint: () => void;
+  onMovePoint: () => void;
   onSave: () => void;
   onPreview: () => void;
 }) {
   return (
     <div className="group pointer-events-auto fixed -right-px -bottom-px -left-px border border-gray-500 bg-white/50 p-5 backdrop-blur-[1px] transition duration-350 ease-out hover:backdrop-blur-[3px]">
       <div className="relative left-[50%] w-fit translate-x-[-50%] space-x-px">
-        <Button onClick={onClip}>Kladderadatsch</Button>
-        <Button onClick={onSurfaceCenterline}>Surface to Centerline</Button>
-        <Button onClick={onHelperline}>Add Helperline</Button>
-        <Button onClick={onSnapEnds}>Snap ends</Button>
-        <Button onClick={onEntrySelect}>Select Entry</Button>
-        <Button onClick={onDeletePoint}>Remove Point</Button>
+        <Button onClick={onClip} pressed={activeTool == SelectedTool.Clip}>
+          Kladderadatsch
+        </Button>
+        <Button
+          onClick={onSurfaceCenterline}
+          pressed={activeTool == SelectedTool.Centerline}
+        >
+          Surface to Centerline
+        </Button>
+        <Button
+          onClick={onHelperline}
+          pressed={activeTool == SelectedTool.Helperline}
+        >
+          Add Helperline
+        </Button>
+        <Button
+          onClick={onSnapEnds}
+          pressed={activeTool == SelectedTool.SnapEnds}
+        >
+          Snap ends
+        </Button>
+        <Button
+          onClick={onEntrySelect}
+          pressed={activeTool == SelectedTool.EntrySelect}
+        >
+          Select Entry
+        </Button>
+        <Button
+          onClick={onDeletePoint}
+          pressed={activeTool == SelectedTool.DeletePoint}
+        >
+          Remove Point
+        </Button>
+        <Button
+          onClick={onMovePoint}
+          pressed={activeTool == SelectedTool.NodeMove}
+        >
+          Move Point
+        </Button>
         <Button onClick={onSave}>SaveJson</Button>
         <Button onClick={onPreview}>Preview</Button>
       </div>
@@ -841,6 +887,253 @@ function RemovePointTool({
   return <g>{selectablesDom}</g>;
 }
 
+enum NodeMoveDirection {
+  Both,
+  Horizontal,
+  Vertical,
+}
+
+function NodeMoveToolCompanion({
+  direction,
+  onSetDirection,
+}: {
+  direction: NodeMoveDirection;
+  onSetDirection: (d: NodeMoveDirection) => void;
+}) {
+  return (
+    <div>
+      <h2 className="text-xl">Move Direction</h2>
+      <Button
+        onClick={() => {
+          onSetDirection(NodeMoveDirection.Both);
+        }}
+        pressed={direction == NodeMoveDirection.Both}
+      >
+        Both
+      </Button>
+      <Button
+        onClick={() => {
+          onSetDirection(NodeMoveDirection.Horizontal);
+        }}
+        pressed={direction == NodeMoveDirection.Horizontal}
+      >
+        Horizontal
+      </Button>
+      <Button
+        onClick={() => {
+          onSetDirection(NodeMoveDirection.Vertical);
+        }}
+        pressed={direction == NodeMoveDirection.Vertical}
+      >
+        Vertical
+      </Button>
+    </div>
+  );
+}
+
+function NodeMoveTool({
+  mapDataManager,
+  selectedLayers,
+  onMove,
+  setCompanion,
+}: {
+  mapDataManager: MapDataManager;
+  selectedLayers: string[];
+  onMove: (op: MovePointOperation) => void;
+  setCompanion: (companion: CompanionDescriptor) => void;
+}) {
+  const [direction, setDirection] = useState<NodeMoveDirection>(
+    NodeMoveDirection.Both,
+  );
+
+  useEffect(() => {
+    setCompanion({
+      Component: NodeMoveToolCompanion,
+      props: {
+        direction: direction,
+        onSetDirection: (d: NodeMoveDirection) => {
+          setDirection(d);
+        },
+      },
+    });
+
+    return () => {
+      setCompanion(null);
+    };
+  }, [direction]);
+
+  function targetPosition(
+    direction: NodeMoveDirection,
+    sourcePoint: Point,
+    referencePoint: Point,
+  ): Point {
+    switch (direction) {
+      case NodeMoveDirection.Both:
+        return referencePoint;
+      case NodeMoveDirection.Horizontal:
+        return { x: referencePoint.x, y: sourcePoint.y };
+      case NodeMoveDirection.Vertical:
+        return { x: sourcePoint.x, y: referencePoint.y };
+      default:
+        return referencePoint;
+    }
+  }
+
+  const [firstPoint, setFirstPoint] = useState<{
+    point: Point;
+    segmentId: number;
+    pointIndex: number;
+  } | null>();
+
+  const [referencePoint, setReferencePoint] = useState<Point | null>();
+  const targetPoint = useMemo(() => {
+    if (!firstPoint || !referencePoint || direction == NodeMoveDirection.Both) {
+      return null;
+    }
+
+    return targetPosition(direction, firstPoint.point, referencePoint);
+  }, [firstPoint, referencePoint, direction]);
+
+  const selectables = useMemo(() => {
+    const res = new PointSetId(
+      mapDataManager
+        .renderWalls()
+        .filter((wallLayer) => selectedLayers.includes(wallLayer.layerName))
+        .flatMap((wallLayer) => wallLayer.segments)
+        .flatMap((segment) =>
+          segment.points.map((point, idx) => {
+            return { point, segmentId: segment.id, pointIndex: idx };
+          }),
+        ),
+    );
+
+    if (firstPoint) {
+      res.delete(firstPoint.point);
+    }
+
+    return res;
+  }, [mapDataManager, selectedLayers, firstPoint]);
+
+  const [coordFlags, selectablesDom] = useMemo(() => {
+    const coordFlags = Array.from(selectables.values()).map(
+      ({ point, segmentId, pointIndex }) => {
+        return (
+          <text
+            key={`coord|${segmentId.toString()}|${pointIndex.toString()}`}
+            x={point.x + 0.1}
+            y={point.y - 0.1}
+            fontSize={0.1}
+            className="fill-black"
+            vectorEffect="non-scaling-stroke"
+          >
+            {`${point.x.toFixed(2)}, ${point.y.toFixed(2)}`}
+          </text>
+        );
+      },
+    );
+
+    const selectablesDom = Array.from(selectables.values()).map(
+      ({ point, segmentId, pointIndex }) => {
+        return (
+          <circle
+            key={`move|${segmentId.toString()}|${pointIndex.toString()}`}
+            r={0.1} // TODO: Connect to zoom translation
+            cx={point.x}
+            cy={point.y}
+            className="stroke cursor-pointer fill-white stroke-black hover:fill-black"
+            vectorEffect="non-scaling-stroke"
+            // TODO: check if parent should handle with on listener
+            onClick={() => {
+              setReferencePoint(null);
+              if (!firstPoint) {
+                setFirstPoint({ point, segmentId, pointIndex });
+              } else {
+                const target = targetPosition(
+                  direction,
+                  firstPoint.point,
+                  point,
+                );
+                setFirstPoint(null);
+                onMove(
+                  new MovePointOperation(
+                    firstPoint.segmentId,
+                    firstPoint.pointIndex,
+                    target,
+                  ),
+                );
+              }
+            }}
+            onPointerEnter={() => {
+              if (!firstPoint) {
+                return;
+              }
+              setReferencePoint(point);
+            }}
+            onPointerLeave={() => {
+              if (!firstPoint) {
+                return;
+              }
+              setReferencePoint(null);
+            }}
+          />
+        );
+      },
+    );
+
+    return [coordFlags, selectablesDom];
+  }, [selectables]);
+
+  return (
+    <g>
+      <g>{coordFlags}</g>
+      <g>{selectablesDom}</g>
+      {firstPoint && (
+        <circle
+          r={0.1} // TODO: Connect to zoom translation
+          cx={firstPoint.point.x}
+          cy={firstPoint.point.y}
+          className="stroke cursor-pointer fill-black stroke-black"
+          vectorEffect="non-scaling-stroke"
+          onClick={() => {
+            setFirstPoint(null);
+          }}
+        />
+      )}
+      {targetPoint && (
+        <g>
+          {firstPoint && (
+            <line
+              x1={firstPoint.point.x}
+              y1={firstPoint.point.y}
+              x2={targetPoint.x}
+              y2={targetPoint.y}
+              className="stroke-black stroke-2"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {referencePoint && (
+            <line
+              x1={referencePoint.x}
+              y1={referencePoint.y}
+              x2={targetPoint.x}
+              y2={targetPoint.y}
+              className="stroke-black stroke-2"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          <circle
+            r={0.1} // TODO: Connect to zoom translation
+            cx={targetPoint.x}
+            cy={targetPoint.y}
+            className="stroke fill-blue-300 stroke-black"
+            vectorEffect="non-scaling-stroke"
+          />
+        </g>
+      )}
+    </g>
+  );
+}
+
 function CadSvg({
   mapDataManager,
   visibleWallLayers,
@@ -853,6 +1146,7 @@ function CadSvg({
   onSnapEnds,
   onSelectEntry,
   onDeletePoint,
+  onMovePoint,
 }: {
   mapDataManager: MapDataManager;
   visibleWallLayers: string[];
@@ -871,6 +1165,7 @@ function CadSvg({
   ) => void;
   onSelectEntry: (line: [Point, Point]) => void;
   onDeletePoint: (op: DeletePointOperation) => void;
+  onMovePoint: (op: MovePointOperation) => void;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const gZoomRef = useRef<SVGGElement>(null);
@@ -1153,6 +1448,14 @@ function CadSvg({
             onDelete={onDeletePoint}
           />
         )}
+        {activeTool == SelectedTool.NodeMove && (
+          <NodeMoveTool
+            mapDataManager={mapDataManager}
+            selectedLayers={visibleWallLayers}
+            onMove={onMovePoint}
+            setCompanion={setCompanion}
+          />
+        )}
       </g>
     </svg>
   );
@@ -1205,6 +1508,7 @@ enum SelectedTool {
   SnapEnds,
   EntrySelect,
   DeletePoint,
+  NodeMove,
 }
 
 function LineEdit({
@@ -1290,6 +1594,9 @@ function LineEdit({
         onDeletePoint={(op: DeletePointOperation) => {
           onEditOperation(op);
         }}
+        onMovePoint={(op: MovePointOperation) => {
+          onEditOperation(op);
+        }}
       />
       <div className="pointer-events-none fixed grid h-dvh w-dvw">
         <LayerSelect
@@ -1331,6 +1638,10 @@ function LineEdit({
           onDeletePoint={() => {
             setActiveToolWrapper(SelectedTool.DeletePoint);
           }}
+          onMovePoint={() => {
+            setActiveToolWrapper(SelectedTool.NodeMove);
+          }}
+          activeTool={activeTool}
           onSave={onSave}
           onPreview={onPreview}
         />
