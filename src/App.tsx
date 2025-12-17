@@ -881,6 +881,7 @@ function CadSvg({
     xScale: d3.ScaleLinear<number, number>,
     width: number,
     height: number,
+    transition = true,
   ) {
     return (
       modD3Axis
@@ -889,10 +890,15 @@ function CadSvg({
         .ticks(((width + 2) / (height + 2)) * 10)
         .tickSize(height)
         .tickPadding(8 - height)
+        .transition(transition)
     );
   }
 
-  function yAxis(yScale: d3.ScaleLinear<number, number>, width: number) {
+  function yAxis(
+    yScale: d3.ScaleLinear<number, number>,
+    width: number,
+    transition = true,
+  ) {
     return (
       modD3Axis
         .axisRight(yScale)
@@ -900,6 +906,7 @@ function CadSvg({
         .ticks(10)
         .tickSize(width)
         .tickPadding(8 - width)
+        .transition(transition)
     );
   }
 
@@ -943,11 +950,12 @@ function CadSvg({
       .zoom()
       .translateExtent(translateExtent)
       .on("zoom", (event: d3.D3ZoomEvent<SVGSVGElement, unknown>): void => {
+        const transition = event.sourceEvent === null ? false : true;
         const t = event.transform;
         const newX = t.rescaleX(xScale);
         const newY = t.rescaleY(yScale);
-        gX.call(xAxis(newX, width, height));
-        gY.call(yAxis(newY, width));
+        gX.call(xAxis(newX, width, height, transition));
+        gY.call(yAxis(newY, width, transition));
         g.attr("transform", t.toString());
       });
 

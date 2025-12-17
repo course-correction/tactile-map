@@ -35,52 +35,83 @@ function entering() {
 
 function axis(orient, scale) {
   var tickArguments = [],
-      tickValues = null,
-      tickFormat = null,
-      tickSizeInner = 6,
-      tickSizeOuter = 6,
-      tickPadding = 3,
-      offset = typeof window !== "undefined" && window.devicePixelRatio > 1 ? 0 : 0.5,
-      k = orient === top || orient === left ? -1 : 1,
-      x = orient === left || orient === right ? "x" : "y",
-      transform = orient === top || orient === bottom ? translateX : translateY;
+    tickValues = null,
+    tickFormat = null,
+    tickSizeInner = 6,
+    tickSizeOuter = 6,
+    tickPadding = 3,
+    transition = true,
+    offset =
+      typeof window !== "undefined" && window.devicePixelRatio > 1 ? 0 : 0.5,
+    k = orient === top || orient === left ? -1 : 1,
+    x = orient === left || orient === right ? "x" : "y",
+    transform = orient === top || orient === bottom ? translateX : translateY;
 
   function axis(context) {
-    var values = tickValues == null ? (scale.ticks ? scale.ticks.apply(scale, tickArguments) : scale.domain()) : tickValues,
-        format = tickFormat == null ? (scale.tickFormat ? scale.tickFormat.apply(scale, tickArguments) : identity) : tickFormat,
-        spacing = Math.max(tickSizeInner, 0) + tickPadding,
-        range = scale.range(),
-        range0 = +range[0] + offset,
-        range1 = +range[range.length - 1] + offset,
-        position = (scale.bandwidth ? center : number)(scale.copy(), offset),
-        selection = context.selection ? context.selection() : context,
-        path = selection.selectAll(".domain").data([null]),
-        tick = selection.selectAll(".tick").data(values, scale).order(),
-        tickExit = tick.exit(),
-        tickEnter = tick.enter().append("g").attr("class", "tick"),
-        line = tick.select("line"),
-        text = tick.select("text");
+    var values =
+        tickValues == null
+          ? scale.ticks
+            ? scale.ticks.apply(scale, tickArguments)
+            : scale.domain()
+          : tickValues,
+      format =
+        tickFormat == null
+          ? scale.tickFormat
+            ? scale.tickFormat.apply(scale, tickArguments)
+            : identity
+          : tickFormat,
+      spacing = Math.max(tickSizeInner, 0) + tickPadding,
+      range = scale.range(),
+      range0 = +range[0] + offset,
+      range1 = +range[range.length - 1] + offset,
+      position = (scale.bandwidth ? center : number)(scale.copy(), offset),
+      selection = context.selection ? context.selection() : context,
+      path = selection.selectAll(".domain").data([null]),
+      tick = selection.selectAll(".tick").data(values, scale).order(),
+      tickExit = tick.exit(),
+      tickEnter = tick.enter().append("g").attr("class", "tick"),
+      line = tick.select("line"),
+      text = tick.select("text");
 
+    if (transition) {
+      tickEnter
+        .attr("opacity", 0)
+        .transition()
+        .duration(250)
+        .attr("opacity", 1);
+    } else {
+      tickEnter.attr("opacity", 1);
+    }
 
-    tickEnter.attr("opacity", 0).transition().duration(150).attr("opacity", 1);
-
-    path = path.merge(path.enter().insert("path", ".tick")
+    path = path.merge(
+      path
+        .enter()
+        .insert("path", ".tick")
         .attr("class", "domain")
-        .attr("stroke", "currentColor"));
+        .attr("stroke", "currentColor"),
+    );
 
     tick = tick.merge(tickEnter);
 
-    line = line.merge(tickEnter.append("line")
+    line = line.merge(
+      tickEnter
+        .append("line")
         .attr("stroke", "currentColor")
-        .attr(x + "2", k * tickSizeInner));
+        .attr(x + "2", k * tickSizeInner),
+    );
 
-    text = text.merge(tickEnter.append("text")
+    text = text.merge(
+      tickEnter
+        .append("text")
         .attr("fill", "currentColor")
         .attr(x, k * spacing)
-        .attr("dy", orient === top ? "0em" : orient === bottom ? "0.71em" : "0.32em"));
+        .attr(
+          "dy",
+          orient === top ? "0em" : orient === bottom ? "0.71em" : "0.32em",
+        ),
+    );
 
-
-      /*const now = Date.now();
+    /*const now = Date.now();
       const REMOVE_DURATION = 150;
       tickExit.each(function (d, i, g) {
         if (!this.__removeTime) {
@@ -102,75 +133,113 @@ function axis(orient, scale) {
         this.__removeAnimation();
         this.__intervalId = setInterval(this.__removeAnimation)
       });*/
-      //const removeNotStarted = tickExit.filter(() => !d3transition.active(this));
-      //removeNotStarted.transition().duration(REMOVE_DURATION).remove();
-      //tickExit.attr("transform", function(d) { return transform(position(d) + offset); });
-      tickExit.remove();
-        
-    path
-        .attr("d", orient === left || orient === right
-            ? (tickSizeOuter ? "M" + k * tickSizeOuter + "," + range0 + "H" + offset + "V" + range1 + "H" + k * tickSizeOuter : "M" + offset + "," + range0 + "V" + range1)
-            : (tickSizeOuter ? "M" + range0 + "," + k * tickSizeOuter + "V" + offset + "H" + range1 + "V" + k * tickSizeOuter : "M" + range0 + "," + offset + "H" + range1));
+    //const removeNotStarted = tickExit.filter(() => !d3transition.active(this));
+    //removeNotStarted.transition().duration(REMOVE_DURATION).remove();
+    //tickExit.attr("transform", function(d) { return transform(position(d) + offset); });
+    tickExit.remove();
+
+    path.attr(
+      "d",
+      orient === left || orient === right
+        ? tickSizeOuter
+          ? "M" +
+            k * tickSizeOuter +
+            "," +
+            range0 +
+            "H" +
+            offset +
+            "V" +
+            range1 +
+            "H" +
+            k * tickSizeOuter
+          : "M" + offset + "," + range0 + "V" + range1
+        : tickSizeOuter
+          ? "M" +
+            range0 +
+            "," +
+            k * tickSizeOuter +
+            "V" +
+            offset +
+            "H" +
+            range1 +
+            "V" +
+            k * tickSizeOuter
+          : "M" + range0 + "," + offset + "H" + range1,
+    );
 
     tick
-        //.attr("opacity", 1)
-        .attr("transform", function(d) { return transform(position(d) + offset); });
+      //.attr("opacity", 1)
+      .attr("transform", function (d) {
+        return transform(position(d) + offset);
+      });
 
-    line
-        .attr(x + "2", k * tickSizeInner);
+    line.attr(x + "2", k * tickSizeInner);
 
-    text
-        .attr(x, k * spacing)
-        .text(format);
-
-    selection.filter(entering)
-        .attr("fill", "none")
-        .attr("font-size", 10)
-        .attr("font-family", "sans-serif")
-        .attr("text-anchor", orient === right ? "start" : orient === left ? "end" : "middle");
+    text.attr(x, k * spacing).text(format);
 
     selection
-        .each(function() { this.__axis = position; });
+      .filter(entering)
+      .attr("fill", "none")
+      .attr("font-size", 10)
+      .attr("font-family", "sans-serif")
+      .attr(
+        "text-anchor",
+        orient === right ? "start" : orient === left ? "end" : "middle",
+      );
+
+    selection.each(function () {
+      this.__axis = position;
+    });
   }
 
-  axis.scale = function(_) {
-    return arguments.length ? (scale = _, axis) : scale;
+  axis.scale = function (_) {
+    return arguments.length ? ((scale = _), axis) : scale;
   };
 
-  axis.ticks = function() {
-    return tickArguments = Array.from(arguments), axis;
+  axis.ticks = function () {
+    return ((tickArguments = Array.from(arguments)), axis);
   };
 
-  axis.tickArguments = function(_) {
-    return arguments.length ? (tickArguments = _ == null ? [] : Array.from(_), axis) : tickArguments.slice();
+  axis.tickArguments = function (_) {
+    return arguments.length
+      ? ((tickArguments = _ == null ? [] : Array.from(_)), axis)
+      : tickArguments.slice();
   };
 
-  axis.tickValues = function(_) {
-    return arguments.length ? (tickValues = _ == null ? null : Array.from(_), axis) : tickValues && tickValues.slice();
+  axis.tickValues = function (_) {
+    return arguments.length
+      ? ((tickValues = _ == null ? null : Array.from(_)), axis)
+      : tickValues && tickValues.slice();
   };
 
-  axis.tickFormat = function(_) {
-    return arguments.length ? (tickFormat = _, axis) : tickFormat;
+  axis.tickFormat = function (_) {
+    return arguments.length ? ((tickFormat = _), axis) : tickFormat;
   };
 
-  axis.tickSize = function(_) {
-    return arguments.length ? (tickSizeInner = tickSizeOuter = +_, axis) : tickSizeInner;
+  axis.tickSize = function (_) {
+    return arguments.length
+      ? ((tickSizeInner = tickSizeOuter = +_), axis)
+      : tickSizeInner;
   };
 
-  axis.tickSizeInner = function(_) {
-    return arguments.length ? (tickSizeInner = +_, axis) : tickSizeInner;
+  axis.tickSizeInner = function (_) {
+    return arguments.length ? ((tickSizeInner = +_), axis) : tickSizeInner;
   };
 
-  axis.tickSizeOuter = function(_) {
-    return arguments.length ? (tickSizeOuter = +_, axis) : tickSizeOuter;
+  axis.tickSizeOuter = function (_) {
+    return arguments.length ? ((tickSizeOuter = +_), axis) : tickSizeOuter;
   };
 
-  axis.tickPadding = function(_) {
-    return arguments.length ? (tickPadding = +_, axis) : tickPadding;
+  axis.tickPadding = function (_) {
+    return arguments.length ? ((tickPadding = +_), axis) : tickPadding;
   };
 
-  axis.offset = function(_) {
-    return arguments.length ? (offset = +_, axis) : offset;
+  axis.offset = function (_) {
+    return arguments.length ? ((offset = +_), axis) : offset;
+  };
+
+  axis.transition = function (_) {
+    return ((transition = _), axis);
   };
 
   return axis;
