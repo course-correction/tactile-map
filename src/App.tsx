@@ -455,7 +455,11 @@ function HelperlineTool({
     const svg = d3.select(svgRef.current);
     const line = d3.select(lineRef.current);
 
-    line.attr("x1", firstPoint.x).attr("y1", firstPoint.y);
+    line
+      .attr("x1", firstPoint.x)
+      .attr("y1", firstPoint.y)
+      .attr("x2", firstPoint.x)
+      .attr("y2", firstPoint.y);
 
     svg.on("mousemove.helperlinetool", (event: PointerEvent) => {
       // TODO: Add snap to pointer
@@ -482,6 +486,13 @@ function HelperlineTool({
           if (!firstPoint) {
             setFirstPoint(p);
           } else {
+            const line = d3.select(lineRef.current);
+
+            line
+              .attr("x1", firstPoint.x)
+              .attr("y1", firstPoint.y)
+              .attr("x2", firstPoint.x)
+              .attr("y2", firstPoint.y);
             const res: [Point, Point] = [firstPoint, p];
             setFirstPoint(null);
             onAdd(res);
