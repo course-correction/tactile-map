@@ -81,11 +81,11 @@ module.exports = function symbolTemplate(
                 .filter((attr) => attr.type === "JSXAttribute")
                 .filter((attr) => ["viewBox"].includes(attr.name.name)),
               // overflow visible
-              {
+              /*{
                 type: "JSXAttribute",
                 name: { type: "JSXIdentifier", name: "overflow" },
                 value: { type: "StringLiteral", value: "visible" },
-              },
+              },*/
               // add {...props} at the end
               {
                 type: "JSXSpreadAttribute",

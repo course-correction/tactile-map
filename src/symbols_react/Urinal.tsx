@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { SVGProps } from "react";
-const Urinal = (props: SVGProps<SVGSVGElement>) => <symbol viewBox="0 0 8.75 7.3749997" overflow="visible" {...props}><path d="M.5.5h7.75v3.125l-2.664 3.25H3.164L.5 3.625z" style={{
+const Urinal = (props: SVGProps<SVGSVGElement>) => <symbol viewBox="0 0 8.75 7.3749997" {...props}><path d="M.5.5h7.75v3.125l-2.664 3.25H3.164L.5 3.625z" style={{
     fill: "none",
     fillOpacity: 0.265799,
     stroke: "#000",

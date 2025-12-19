@@ -58,7 +58,7 @@
      sodipodi:nodetypes="asasa" />
   <path
      style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:1;stroke-linecap:butt;stroke-linejoin:round;stroke-dasharray:none;stroke-dashoffset:1.13386;stroke-opacity:1;paint-order:stroke fill markers"
-     d="M 3.125,6.3755 H 0 m 0,-6.875 h 15.75 m 0,6.875 h -3.125"
+     d="M 3.125,6.3755 H 0.75 M 0,-0.4995 H 15.75 M 15,6.3755 h -2.375"
      id="path4"
      sodipodi:nodetypes="cccccc" />
 </svg>

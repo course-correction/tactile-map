@@ -240,47 +240,49 @@ export class NativeSymbolLayer extends SymbolLayer {
     );
 
     const overlaps: Overlap[] = boundingBoxesRotated.map(() => Overlap.None);
-    for (let idxA = 0; idxA < boundingBoxesRotated.length; idxA++) {
-      const boxA = boundingBoxesRotated[idxA];
-      for (let idxB = 0; idxB < boundingBoxesRotated.length; idxB++) {
-        if (idxA === idxB) {
-          continue;
-        }
-        const boxB = boundingBoxesRotated[idxB];
-        // check if any corner of boxA is inside boxB
-        const [posCenterTopA, rotationA] = this.locations[idxA];
-        const angleRadA = (rotationA * Math.PI) / 180;
-        const centerA = {
-          x: posCenterTopA.x,
-          y: posCenterTopA.y + targetHeight / 2,
-        };
-        boxB.points.forEach((corner) => {
-          if (in_poly(corner, boxA)) {
-            const localCornerA = {
-              x: corner.x - centerA.x,
-              y: corner.y - centerA.y,
-            };
+    if (this.svgSymbol.length > 1) {
+      for (let idxA = 0; idxA < boundingBoxesRotated.length; idxA++) {
+        const boxA = boundingBoxesRotated[idxA];
+        for (let idxB = 0; idxB < boundingBoxesRotated.length; idxB++) {
+          if (idxA === idxB) {
+            continue;
+          }
+          const boxB = boundingBoxesRotated[idxB];
+          // check if any corner of boxA is inside boxB
+          const [posCenterTopA, rotationA] = this.locations[idxA];
+          const angleRadA = (rotationA * Math.PI) / 180;
+          const centerA = {
+            x: posCenterTopA.x,
+            y: posCenterTopA.y + targetHeight / 2,
+          };
+          boxB.points.forEach((corner) => {
+            if (in_poly(corner, boxA)) {
+              const localCornerA = {
+                x: corner.x - centerA.x,
+                y: corner.y - centerA.y,
+              };
 
-            const rotatedLocalXA =
-              localCornerA.x * Math.cos(-angleRadA) -
-              localCornerA.y * Math.sin(-angleRadA);
-            if (rotatedLocalXA < 0) {
-              // start
-              if (overlaps[idxA] === Overlap.End) {
-                overlaps[idxA] = Overlap.Both;
-              } else if (overlaps[idxA] === Overlap.None) {
-                overlaps[idxA] = Overlap.Start;
-              }
-            } else {
-              // end
-              if (overlaps[idxA] === Overlap.Start) {
-                overlaps[idxA] = Overlap.Both;
-              } else if (overlaps[idxA] === Overlap.None) {
-                overlaps[idxA] = Overlap.End;
+              const rotatedLocalXA =
+                localCornerA.x * Math.cos(-angleRadA) -
+                localCornerA.y * Math.sin(-angleRadA);
+              if (rotatedLocalXA < 0) {
+                // start
+                if (overlaps[idxA] === Overlap.End) {
+                  overlaps[idxA] = Overlap.Both;
+                } else if (overlaps[idxA] === Overlap.None) {
+                  overlaps[idxA] = Overlap.Start;
+                }
+              } else {
+                // end
+                if (overlaps[idxA] === Overlap.Start) {
+                  overlaps[idxA] = Overlap.Both;
+                } else if (overlaps[idxA] === Overlap.None) {
+                  overlaps[idxA] = Overlap.End;
+                }
               }
             }
-          }
-        });
+          });
+        }
       }
     }
 
@@ -1424,12 +1426,12 @@ export class SetEntryOperation extends MapOperation {
       transofrmationMatrix,
     );
 
-    const newSymbolsCad = symbolsCad.map((symbolLayer) => {
+    const transformedSymbolsCad = symbolsCad.map((symbolLayer) => {
       return symbolLayer.transformPoints(transofrmationMatrix);
     });
 
     // add entry symbol at transformed position
-    const existingEntrySymbolLayer = newSymbolsCad.find(
+    const existingEntrySymbolLayer = transformedSymbolsCad.find(
       (layer) => layer.getLayerName() === "Entry",
     );
     const existingEntriesPositions: [Point, number][] = existingEntrySymbolLayer
@@ -1442,6 +1444,11 @@ export class SetEntryOperation extends MapOperation {
       [[entryCenterTransformed, 180], ...existingEntriesPositions],
       [],
     );
+
+    const newSymbolsCad = transformedSymbolsCad.filter(
+      (layer) => layer.getLayerName() !== "Entry",
+    );
+
     newSymbolsCad.push(entrySymbolLayer);
 
     return { sourceWalls: newSourceWalls, symbolsCad: newSymbolsCad };

@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { SVGProps } from "react";
-const Sink = (props: SVGProps<SVGSVGElement>) => <symbol viewBox="0 0 15.75 10.25" overflow="visible" {...props}><path d="M3.125 6.375c0 2.034 1.425 3.5 4.75 3.5s4.75-1.466 4.75-3.5-1.425-3.5-4.75-3.5-4.75 1.466-4.75 3.5z" style={{
+const Sink = (props: SVGProps<SVGSVGElement>) => <symbol viewBox="0 0 15.75 10.25" {...props}><path d="M3.125 6.375c0 2.034 1.425 3.5 4.75 3.5s4.75-1.466 4.75-3.5-1.425-3.5-4.75-3.5-4.75 1.466-4.75 3.5z" style={{
     fill: "none",
     fillOpacity: 1,
     stroke: "#000",

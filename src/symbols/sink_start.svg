@@ -26,10 +26,10 @@
      showgrid="true"
      showborder="false"
      inkscape:zoom="9.3662847"
-     inkscape:cx="31.656095"
+     inkscape:cx="31.709478"
      inkscape:cy="22.687758"
      inkscape:window-width="1712"
-     inkscape:window-height="1044"
+     inkscape:window-height="1016"
      inkscape:window-x="0"
      inkscape:window-y="35"
      inkscape:window-maximized="0"
@@ -58,7 +58,7 @@
      sodipodi:nodetypes="asasa" />
   <path
      style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:1;stroke-linecap:butt;stroke-linejoin:round;stroke-dasharray:none;stroke-dashoffset:1.13386;stroke-opacity:1;paint-order:stroke fill markers"
-     d="M 3.125,6.3755 H 2 L 2,-0.5 l 13.75,5e-4 m 0,6.875 h -3.125"
+     d="M 3.125,6.3755 H 2 V -0.5 l 13.75,5e-4 M 15,6.3755 h -2.375"
      id="path4"
      sodipodi:nodetypes="cccccc" />
 </svg>

@@ -7,6 +7,7 @@ export function FinalSvg({
 }: {
   mapDataManager: MapDataManager;
 }) {
+  const unitMm = 19.0;
   // eslint-disable-next-line prefer-const
   let [minX, minY, width, height] = useMemo(() => {
     let minX = Infinity;
@@ -23,12 +24,21 @@ export function FinalSvg({
         }
       }
     }
+
+    for (const symbolLayer of mapDataManager
+      .renderSymbols()
+      .filter((layer) => layer.getLayerName() == "Entry")) {
+      for (const { pos: point } of symbolLayer.getPositions()) {
+        minX = Math.min(minX, point.x - 6.0 / unitMm);
+        minY = Math.min(minY, point.y - 6.0 / unitMm);
+        maxX = Math.max(maxX, point.x + 6.0 / unitMm);
+        maxY = Math.max(maxY, point.y + 6.0 / unitMm);
+      }
+    }
     return [minX, minY, maxX - minX, maxY - minY];
   }, [mapDataManager]);
 
-  const unitMm = 19.0;
-
-  height += 6.0 / unitMm; // extra space for entry arrow
+  //height += 6.0 / unitMm; // extra space for entry arrow
 
   const wallThicknessMm = 1.5;
   const wallThicknessUnits = wallThicknessMm / unitMm;
@@ -47,8 +57,8 @@ export function FinalSvg({
   const symbolOffsetMm = new Map<string, number>([
     ["WC", offsetMmMargin],
     ["Urinal", offsetMmMargin],
-    ["Sink", offsetMmWall],
-    ["Entry", offsetMmWall],
+    ["Sink", -0.1],
+    ["Entry", -2.5],
   ]);
 
   return (
