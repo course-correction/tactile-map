@@ -5,6 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "cadquery>=2.6.1",
     "ezdxf[draw]>=1.4.3",
     "fastapi[standard]>=0.121.3",
 ]
