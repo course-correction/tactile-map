@@ -26,12 +26,12 @@
      showgrid="true"
      showborder="false"
      inkscape:zoom="9.3662847"
-     inkscape:cx="1.8150206"
+     inkscape:cx="1.7616377"
      inkscape:cy="-8.9149543"
      inkscape:window-width="1712"
-     inkscape:window-height="988"
+     inkscape:window-height="1016"
      inkscape:window-x="0"
-     inkscape:window-y="35"
+     inkscape:window-y="31"
      inkscape:window-maximized="0"
      inkscape:current-layer="svg1">
     <inkscape:grid
@@ -52,8 +52,7 @@
   <defs
      id="defs1" />
   <path
-     style="fill:none;fill-opacity:0.265799;stroke:#000000;stroke-width:1;stroke-linecap:butt;stroke-linejoin:round;stroke-miterlimit:1.5;stroke-dasharray:none;stroke-dashoffset:1.13386;paint-order:stroke fill markers"
-     d="M 0.50000001,0.4999999 H 8.2499997 v 3.125 l -2.6640624,3.25 H 3.1640624 l -2.66406239,-3.25 z"
-     id="path1"
-     sodipodi:nodetypes="ccccccc" />
+     style="baseline-shift:baseline;display:inline;overflow:visible;vector-effect:none;stroke-linejoin:round;stroke-miterlimit:1.5;stroke-dashoffset:1.13386;paint-order:stroke fill markers;enable-background:accumulate;stop-color:#000000;stop-opacity:1;opacity:1"
+     d="M 0.5,0 A 0.50005,0.50005 0 0 0 0,0.5 V 3.625 A 0.50005,0.50005 0 0 0 0.11328125,3.9414063 L 2.7773438,7.1914062 A 0.50005,0.50005 0 0 0 3.1640625,7.375 h 2.421875 A 0.50005,0.50005 0 0 0 5.9726562,7.1914062 L 8.6367188,3.9414063 A 0.50005,0.50005 0 0 0 8.75,3.625 V 0.5 A 0.50005,0.50005 0 0 0 8.25,0 Z M 1,1 H 7.75 V 3.4453125 L 5.3496094,6.375 H 3.4003906 L 1,3.4453125 Z"
+     id="path1" />
 </svg>

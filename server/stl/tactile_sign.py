@@ -4,7 +4,6 @@ from typing import Literal
 
 import logging
 import cadquery as cq
-import cadquery_png_plugin.plugin
 import re
 
 
@@ -123,7 +122,7 @@ class Sign:
         self.font_size = font_size
         self.font_thickness = font_thickness
         self.font = font
-        self.font_style = font_style
+        self.font_style: Literal["regular", "bold", "italic"] = font_style
         self.font_chamfer = font_chamfer
         self.padding = padding
         self.content_box_padding = content_box_padding
@@ -188,11 +187,10 @@ class Sign:
                 if self.fast:
                     out.add(tmp_wp.wires().toPending().extrude(-height - 0.1))
                 else:
-                    out.add(tmp_wp.wires().toPending().extrude(-height-0.1).edges(">Z").chamfer(finished_chamfer))
+                    out.add(tmp_wp.wires().toPending().extrude(-height - 0.1).edges(">Z").chamfer(finished_chamfer))  # type: ignore
             except:
                 logging.warn(traceback.format_exc())
         return out
-
 
     def generate_braille(self, string: str):
         dot_pos = []
@@ -219,18 +217,18 @@ class Sign:
         braille_pos = (0, 0, 0)
         if len(self.content.text) > 0:
             text = self.generate_text(self.content.text, self.font_size, self.font_thickness, self.font_chamfer)
-            text_box = text.combine().objects[0].BoundingBox()
+            text_box = text.combine().objects[0].BoundingBox()  # type: ignore
             text_pos = (-text_box.xmin, -text_box.ymax, 0)
             braille_pos = (0, -(text_box.ylen + self.content_box_padding), 0)
             content = content.add(text.translate(text_pos))
 
         if len(self.content.braille) > 0:
             braille = self.generate_braille(self.content.braille)
-            braille_box = braille.combine().objects[0].BoundingBox()
+            braille_box = braille.combine().objects[0].BoundingBox()  # type: ignore
             content = content.add(braille.translate(braille_pos).translate((-braille_box.xmin, -braille_box.ymax, 0)))
 
         try:
-            content_box = content.combine().objects[0].BoundingBox()
+            content_box = content.combine().objects[0].BoundingBox()  # type: ignore
             content_width = content_box.xlen
             content_height = content_box.ylen
         except IndexError:
@@ -239,12 +237,12 @@ class Sign:
 
         if self.has_qr_code:
             qr = self.generate_qr(self.qr_code_width, self.qr_code_height, self.border_thickness)
-            qr_box = qr.combine().objects[0].BoundingBox()
+            qr_box = qr.combine().objects[0].BoundingBox()  # type: ignore
             if content_width > 0 and content_height > 0:
                 qr_intersect = cq.Workplane().box(content_width, qr_box.ylen, self.thickness).translate(
                     (content_width / 2, -qr_box.ylen / 2, 0))
                 intersection = content.intersect(qr_intersect.translate((0, -(content_height - qr_box.ylen), 0)))
-                intersection_box = intersection.combine().objects[0].BoundingBox()
+                intersection_box = intersection.combine().objects[0].BoundingBox()  # type: ignore
                 content_width = sorted((content_width, intersection_box.xlen + self.padding + qr_box.xlen))[1]
                 content_height = sorted((content_height, qr_box.ylen))[1]
             else:

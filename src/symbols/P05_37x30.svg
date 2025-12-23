@@ -39,11 +39,11 @@
      inkscape:document-units="mm"
      units="in"
      inkscape:showpageshadow="false"
-     inkscape:zoom="8.970845"
-     inkscape:cx="25.861555"
-     inkscape:cy="6.2981804"
+     inkscape:zoom="10.279985"
+     inkscape:cx="25.535057"
+     inkscape:cy="8.12258"
      inkscape:window-x="0"
-     inkscape:window-y="35"
+     inkscape:window-y="31"
      inkscape:window-maximized="0"
      inkscape:current-layer="Layer_1"
      inkscape:pagecheckerboard="0"
@@ -51,23 +51,7 @@
      type="text/css"
      id="style3">
 	.st0{fill:none;stroke:#000000;stroke-width:2;stroke-miterlimit:10;}
-</style><line
-     class="st0"
-     x1="8.6479158"
-     y1="7.7447786"
-     x2="4.3979154"
-     y2="3.1239994"
+</style><path
      id="line9"
-     style="fill:none;stroke:#000000;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:10;stroke-dasharray:none" /><circle
-     cx="4.6989999"
-     cy="2.5"
-     id="ellipse7"
-     style="fill:#000000;fill-opacity:1;stroke:none;stroke-width:1.199;stroke-dasharray:none"
-     r="2.5" /><line
-     class="st0"
-     x1="5"
-     y1="3.1599998"
-     x2="0.75"
-     y2="7.745471"
-     id="line11"
-     style="fill:none;stroke:#000000;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:10;stroke-dasharray:none" /></svg>
+     style="baseline-shift:baseline;display:inline;overflow:visible;vector-effect:none;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:10;shape-rendering:auto;enable-background:accumulate;stop-color:#000000;stop-opacity:1;opacity:1"
+     d="M 4.5966187 0.0062011719 C 4.0470391 0.018967277 3.5058534 0.20268271 3.0881836 0.57825928 C 2.3820824 1.1431208 2.0675885 2.1081535 2.2598104 2.9853475 C 2.3472628 3.4763008 2.5896523 3.9315584 2.9362549 4.2829427 L 0.19947103 7.2362508 A 0.75 0.75 0 0 0 0.24029541 8.2951009 A 0.75 0.75 0 0 0 1.3006958 8.2558268 L 4.3289347 4.988326 C 4.5798181 5.0270647 4.8342791 5.0204664 5.0823771 4.9754069 L 8.0956299 8.2522095 A 0.75 0.75 0 0 0 9.1560303 8.2966512 A 0.75 0.75 0 0 0 9.1994385 7.2362508 L 6.459554 4.2591715 C 6.9322478 3.8020706 7.2334942 3.1774398 7.1990438 2.5001058 C 7.1996536 2.0731748 7.0875704 1.6468305 6.8781331 1.2748576 C 6.4512459 0.43936746 5.5125846 -0.015075669 4.5966187 0.0062011719 z " /></svg>
