@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "cadquery>=2.6.1",
+    "cadquery-png-plugin>=1.1.0",
     "cqkit>=0.5.8",
     "ezdxf[draw]>=1.4.3",
     "fastapi[standard]>=0.121.3",

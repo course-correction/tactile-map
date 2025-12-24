@@ -1,6 +1,5 @@
 import cadquery as cq
-from pathlib import Path
-import json
+import cadquery_png_plugin.plugin
 import math
 
 UNIT_MM_FACTOR = 19.0
@@ -12,17 +11,17 @@ OFFSET_WALL = 3.0 + WALL_WIDTH / 2;
 SYMBOL_OFFSET = {
     "WC": OFFSET_WALL,
     "Urinal": OFFSET_WALL,
-    "Sink": WALL_WIDTH /2,
-    "Entry": -2.5,
+    "Sink": WALL_WIDTH / 2,
+    "Entry": 2,
 }
 PADDING = 5.0
 BORDER_DISTANCE = 2.0
 BORDER_THICKNESS = 1.0
 CORNER_RADIUS = 5.0
 THICKNESS = 1.0
-FONT_SIZE = 24.0
+FONT_SIZE_LEGEND = 13.0
 FONT_THICKNESS = 1.2
-FONT_CHAMFER = 1.2
+FONT_CHAMFER_LEGEND = 1.2
 CONTENT_BOX_PADDING = 10.0
 FONT = "AVHersheySimplexLight.ttf"
 FONT_STYLE = "regular"
@@ -87,7 +86,7 @@ def _json_wall_cq(points, closed):
             (x1 + dx, y1 + dy),
             (x1 - dx, y1 - dy),
         ]
-        
+
         wall = wall.polyline(wall_pts).close().extrude(WALL_HEIGHT)
 
     for p in points:
@@ -95,7 +94,8 @@ def _json_wall_cq(points, closed):
     # add circle at corners
     return wall
 
-def generate_map(data) -> cq.Assembly:
+
+def generate_map(data, legend_top) -> cq.Assembly:
     a = cq.Assembly()
     tactile_map = cq.Workplane("XY")
 
@@ -104,7 +104,6 @@ def generate_map(data) -> cq.Assembly:
         for segment in layer["segments"]:
             points = _segment_json_convert(segment)
             walls.add(_json_wall_cq(points, segment["closed"]))
-        
 
     wc_locations = []
     for layer in data["symbols"]:
@@ -154,46 +153,75 @@ def generate_map(data) -> cq.Assembly:
     tactile_map.add(uri_symbols_add)
     tactile_map.add(entry_symbols_add)
 
-    title_braille = _strToBraille("")
-    text_pos = (0, 0, 0)
-    braille_pos = (0, 0, 0)
+    legend = cq.Workplane("XY")
 
-
-    legend = _place_symbol(
-        None,
-        "../../src/symbols/P05_37x30.dxf",
-        "position",
-        rotate=False
+    legend_entries_parts = []
+    legend_entries_parts.append(
+        _create_legend_entry(
+            "../../src/symbols/P05_37x30.dxf", "position", rotate=False
+        )
     )
-    legend = _place_symbol(
-        legend,
-        "../../src/symbols/wc.dxf",
-        "toilet",
-        rotate=True
+
+    legend_entries_parts.append(
+        _create_legend_entry("../../src/symbols/wc.dxf", "toilet", rotate=True)
     )
     if has_urinal:
-        legend = _place_symbol(
-            legend,
-            "../../src/symbols/urinal.dxf",
-            "urinal",
-            rotate=False
+        legend_entries_parts.append(
+            _create_legend_entry("../../src/symbols/urinal.dxf", "urinal", rotate=False)
         )
-    legend = _place_symbol(
-        legend,
-        "../../src/symbols/sink.dxf",
-        "sink",
-        rotate=False
+    legend_entries_parts.append(
+        _create_legend_entry("../../src/symbols/sink.dxf", "sink", rotate=False)
     )
 
-    legend_box = legend.combine().objects[0].BoundingBox()  # type: ignore
+    max_text_width = 0.0
+    max_symbol_width = 0.0
 
+    for legend_text, legend_symbol, _ in legend_entries_parts:
+        text_box = legend_text.combine().objects[0].BoundingBox()  # type: ignore
+        symbol_box = legend_symbol.combine().objects[0].BoundingBox()  # type: ignore
+        max_text_width = max(max_text_width, text_box.xlen)
+        max_symbol_width = max(max_symbol_width, symbol_box.xlen)
+
+    legend_entries = []
+
+    for legend_text, legend_symbol, legend_braille in legend_entries_parts:
+        text_box = legend_text.combine().objects[0].BoundingBox()  # type: ignore
+
+        legend_text = legend_text.translate((max_text_width - text_box.xlen, 0, 0))
+
+        legend_symbol = legend_symbol.translate((max_text_width + PADDING, 0, 0))
+
+        symbol_box = legend_symbol.combine().objects[0].BoundingBox()  # type: ignore
+
+        legend_braille = legend_braille.translate((symbol_box.xmax + PADDING, 0, 0))
+
+        legend_entry = (
+            cq.Workplane("XY")
+            .add(legend)
+            .add(legend_text)
+            .add(legend_symbol)
+            .add(legend_braille)
+        )
+
+        legend_entries.append(legend_entry)
+
+    legend = cq.Workplane("XY")
+    start_y = 0.0
+    for entry in legend_entries:
+        legend = legend.add(entry.translate((0, start_y, 0)))
+        legend_box = legend.combine().objects[0].BoundingBox()  # type: ignore
+        start_y = legend_box.ymin - PADDING
+
+    legend_box = legend.combine().objects[0].BoundingBox()  # type: ignore
 
     tactile_map = tactile_map.combine()
     tactile_map = tactile_map.mirror("XZ")
     tactile_map_box = tactile_map.objects[0].BoundingBox()  # type: ignore
     tactile_map = tactile_map.translate((-tactile_map_box.xmin, 0, 0))
-    # shift next to legend
-    tactile_map = tactile_map.translate((legend_box.xlen + PADDING, 0, 0))
+    if legend_top:
+        tactile_map = tactile_map.translate((0, -legend_box.ylen - PADDING, 0))
+    else:
+        tactile_map = tactile_map.translate((legend_box.xlen + PADDING, 0, 0))
 
     content = cq.Workplane("XY")
     content = content.add(legend)
@@ -239,6 +267,7 @@ def generate_map(data) -> cq.Assembly:
 
     return a
 
+
 def _create_wc_symbol(locations, wc_icon_dims) -> cq.Workplane:
     wc_symbols = cq.Workplane("XY")
     for loc in locations:
@@ -248,14 +277,10 @@ def _create_wc_symbol(locations, wc_icon_dims) -> cq.Workplane:
         wc_icon = wc_icon.translate((0, -SYMBOL_OFFSET["WC"], 0))
         wc_icon = wc_icon.rotate((0, 0, 0), (0, 0, 1), rotation)
         wc_icon = wc_icon.translate((x, y, 0))
-        
 
         wc_symbols = wc_symbols.add(wc_icon)
     wc_symbols = wc_symbols.union()
     return wc_symbols
-
-
-
 
 
 def _remove_walls(face, walls: cq.Workplane):
@@ -272,7 +297,7 @@ def _create_wb_symbols(locations, wb_base_dims, wb_cut_dims, walls) -> cq.Workpl
         0,
         0,
         loc[2]), locations))
-        
+
     wb_base = cq.Sketch().importDXF("../../src/symbols/sink2_base.dxf").moved(- (wb_base_dims.xlen  + wb_base_dims.xmin)  / 2 + SYMBOL_OFFSET["Sink"], - (wb_base_dims.ylen  + wb_base_dims.ymin)  / 2, 0)
 
     wb_fuse = cq.Sketch()
@@ -284,7 +309,6 @@ def _create_wb_symbols(locations, wb_base_dims, wb_cut_dims, walls) -> cq.Workpl
     wb_base = wb_base_wp.faces("<Z").each(lambda f: _remove_walls(f, walls), combine=False)
     wb_base = cq.Workplane("XY").add(wb_base.wires())
 
-
     wb_cut = cq.Sketch().importDXF("../../src/symbols/sink2_cut.dxf").moved(- (wb_cut_dims.xlen + wb_cut_dims.xmin)  / 2 -0.3 + SYMBOL_OFFSET["Sink"], - (wb_cut_dims.ylen  + wb_cut_dims.ymin)  / 2, 0)
     wb_cut_fuse = cq.Sketch()
     for loc in locations_m:
@@ -292,6 +316,22 @@ def _create_wb_symbols(locations, wb_base_dims, wb_cut_dims, walls) -> cq.Workpl
     wb_cut = cq.Workplane("XY").placeSketch(wb_cut_fuse).extrude(SYMBOL_HIGHT)
 
     wb_base = wb_base.toPending().extrude(SYMBOL_HIGHT).cut(wb_cut)
+
+    wb_add = (
+        cq.Sketch()
+        .importDXF("../../src/symbols/sink2_add.dxf")
+        .moved(
+            -(wb_base_dims.xlen + wb_base_dims.xmin) / 2 + SYMBOL_OFFSET["Sink"],
+            -(wb_base_dims.ylen + wb_base_dims.ymin) / 2,
+            0,
+        )
+    )
+    wb_add_fuse = cq.Sketch()
+    for loc in locations_m:
+        wb_add_fuse = wb_add_fuse.face(wb_add.moved(loc))
+    wb_add = cq.Workplane("XY").placeSketch(wb_add_fuse).extrude(SYMBOL_HIGHT)
+
+    wb_base = wb_base.union(wb_add)
 
     return wb_base
 
@@ -322,7 +362,6 @@ def _create_entry_symbols(locations, entry_icon_dims) -> cq.Workplane:
     return entry_symbols
 
 
-
 class Point(object):
     def __init__(self, x, y):
         self.x = x
@@ -342,12 +381,11 @@ class Point(object):
 
 
 class Braille:
-    horizontal_interdot = 2.5
-    vertical_interdot = 2.5
-    intercell = 6.4
-    interline = 11
-    dot_height = 1.2
-    dot_diameter = 1
+    horizontal_interdot = 2.7
+    vertical_interdot = 2.7
+    intercell = 6.6
+    interline = 10.8
+    dot_diameter = 1.1
 
     def brailleToPoints(self, text):
         # Unicode bit pattern (cf. https://en.wikipedia.org/wiki/Braille_Patterns).
@@ -429,12 +467,13 @@ def _strToBraille(text):
     return braille_text
 
 
-
-
-
-def _generate_text(
-    string: str, size: float, height: float, chamfer: float, rounded_chamfer=True
-):
+def _generate_text(string: str, size: float, rounded_chamfer=True):
+    string = string.upper()
+    # chamfer = 1.5
+    # size 25 mm for title
+    # size 13 mm for handrail and multline
+    height = 0.6666 + 0.0534 * size
+    chamfer = height - 0.5
     faces = (
         cq.Workplane()
         .text(
@@ -450,6 +489,7 @@ def _generate_text(
         .vals()
     )
     out = cq.Workplane("XY")
+    count = 0
     for face in faces:
         wires = cq.Workplane("XY").add(face).toPending().wires().vals()
         tmp_wp = cq.Workplane("XY")
@@ -465,10 +505,14 @@ def _generate_text(
                 outline = outline.offset2D(-is_first * 0.001, "arc")
                 finished_chamfer = chamfer - 0.005
             else:
-                finished_chamfer = chamfer - 0.2
+                finished_chamfer = chamfer - 0.005
             tmp_wp.add(outline)
             is_first = -1
-        out.add(tmp_wp.wires().toPending().extrude(-height - 0.1).edges(">Z").chamfer(finished_chamfer))  # type: ignore
+
+        out.add(tmp_wp.wires().toPending().extrude(-height - 0.1).edges(">Z").chamfer(finished_chamfer).translate(cq.Vector(count * 3.0, 0, 0)))  # type: ignore
+        count += 1
+    text_box = out.combine().objects[0].BoundingBox()  # type: ignore
+    out = out.translate((-text_box.xmin, -text_box.ymax, 0))
     return out
 
 
@@ -486,7 +530,7 @@ def _generate_braille(string: str):
         cq.Workplane()
         .pushPoints(dot_pos)
         .circle(d)
-        .extrude(Braille.dot_height)
+        .extrude(d + 0.1)
         .faces(">Z")
         .edges()
         .fillet(d - 0.001)
@@ -495,13 +539,10 @@ def _generate_braille(string: str):
     return r
 
 
-def _place_symbol(legend: cq.Workplane | None, symbol_path: str, symbol_txt: str, rotate: bool = False) -> cq.Workplane:
-    start_y = 0
-    if legend:
-        legend_box = legend.combine().objects[0].BoundingBox()  # type: ignore
-        start_y = legend_box.ymin - Braille.interline
-    else:
-        legend = cq.Workplane("XY")
+def _create_legend_entry(
+    symbol_path: str, symbol_txt: str, rotate: bool = False
+) -> tuple[cq.Workplane, cq.Workplane, cq.Workplane]:  # text, symbol, braille
+    legend_text = _generate_text(symbol_txt, FONT_SIZE_LEGEND, rounded_chamfer=False)
 
     legend_symbol = (
         cq.importers.importDXF(symbol_path)
@@ -517,26 +558,5 @@ def _place_symbol(legend: cq.Workplane | None, symbol_path: str, symbol_txt: str
         0
     ))
 
-    legend_symbol = legend_symbol.translate((0, start_y, 0))
-    legend_symbol_box = legend_symbol.combine().objects[0].BoundingBox()  # type: ignore
-    legend = legend.add(legend_symbol)
-
-    legend_box = legend.combine().objects[0].BoundingBox()  # type: ignore
-
     legend_braille = _generate_braille(_strToBraille(symbol_txt))
-    legend_braille_box = legend_braille.combine().objects[0].BoundingBox()  # type: ignore
-    # place right to symbol on same height
-    legend = legend.add(
-        legend_braille.translate(
-            (
-                legend_symbol_box.xmax + OFFSET_WALL,
-                legend_symbol_box.ymin + legend_symbol_box.ylen,
-                0,
-            )
-        )
-    )
-
-    return legend
-
-
-
+    return (legend_text, legend_symbol, legend_braille)
