@@ -10,6 +10,7 @@ dependencies = [
     "cqkit>=0.5.8",
     "ezdxf[draw]>=1.4.3",
     "fastapi[standard]>=0.121.3",
+    "numpy-stl>=3.2.0",
     "tqdm>=4.67.1",
 ]
 [project.scripts]

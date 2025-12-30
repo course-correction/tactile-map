@@ -1,6 +1,6 @@
 from pathlib import Path
 import cadquery as cq
-from map_generator import generate_map
+from map_generator import generate_map, generate_legend
 import json
 from tqdm import tqdm
 
@@ -8,6 +8,14 @@ OUTPUT_DIR = Path(__file__).parent / "output"
 OUTPUT_DIR.mkdir(exist_ok=True)
 
 ROOM_LIST = [
+    (
+        "00EG_Eingangshalle_barrierefreies_WC_rechts",
+        "00EG_Eingangshalle_barrierefreies_WC_rechts.json",
+    ),
+    (
+        "00EG_Eingangshalle_barrierefreies_WC_links",
+        "00EG_Eingangshalle_barrierefreies_WC_links.json",
+    ),
     ("01UG_unten_links_damen", "01UG_unten_links_damen.json"),
     ("01UG_unten_links_herren", "01UG_unten_links_herren.json"),
     ("01UG_unten_rechts_damen", "01UG_unten_rechts_damen.json"),
@@ -21,7 +29,8 @@ ROOM_LIST = [
     ("00EG_oben_rechts_accessible", "00EG_oben_rechts_beh_wc.json"),
     ("00EG_oben_rechts_damen_a", "00EG_oben_rechts_wc_damen_a.json"),
     ("00EG_oben_rechts_damen_b", "00EG_oben_rechts_wc_damen_b.json"),
-    ("00EG_oben_rechts_herren", "00EG_oben_rechts_wc_herren.json"),
+    ("00EG_oben_rechts_herren_a", "00EG_oben_rechts_wc_herren_a.json"),
+    ("00EG_oben_rechts_herren_b", "00EG_oben_rechts_wc_herren_b.json"),
     # ("00EG_oben_rechts_klein", "00EG_oben_rechts_wc_klein.json"),
     ("01OG_links_herren", "01OG_links_herren_wc.json"),
     ("01OG_links_accessible", "01OG_links_beh_wc.json"),
@@ -57,9 +66,9 @@ ROOM_LIST = [
     ("03OG_links_herren", "03OG_links_saal_herren.json"),
     # ("03OG_oben_damen", "03OG_oben_damen.json"),
     # ("03OG_oben_herren", "03OG_oben_herren.json"),
-    # special ("03OG_rechts_damen", "01OG_rechts_damen_wc.json"),
-    # special ("03OG_rechts_accessible", "01OG_rechts_beh_wc.json"),
-    # special ("03OG_rechts_herren", "01OG_rechts_herren_wc.json"),
+    ("03OG_rechts_damen", "03OG_rechts_damen_wc.json"),
+    ("03OG_rechts_accessible", "01OG_rechts_beh_wc.json"),
+    ("03OG_rechts_herren", "03OG_rechts_herren_wc.json"),
     # ("03OG_links_klein_damen", "03OG_links_klein_damen.json"),
     # ("03OG_links_klein_herren", "03OG_links_klein_herren.json"),
     # ("03OG_oben_links_barr", "03OG_oben_links_barr.json"),
@@ -68,51 +77,79 @@ ROOM_LIST = [
     ("04OG_herren", "04OG_herren.json"),
 ]
 
+filter = "00EG_oben_rechts_herren_b"
+
 print(f"Total rooms to generate: {len(ROOM_LIST)}")
-print("Legend position: TOP")
+legend_type_count = {
+    (False, False): 0,
+    (True, False): 0,
+    (False, True): 0,
+    (True, True): 0,
+}
 for room_name, room_file in tqdm(ROOM_LIST):
-    try:
-        with open(
-            Path(__file__).parent.parent.parent / "out_json" / room_file, "r"
-        ) as f:
-            room_data = json.load(f)
+    if filter and filter not in room_name:
+        continue
+    with open(Path(__file__).parent.parent.parent / "out_json" / room_file, "r") as f:
+        room_data = json.load(f)
 
-        assembly = generate_map(room_data, legend_top=True)
-        output_path = OUTPUT_DIR / f"{room_name}_top.stl"
-        assembly.export(str(output_path), "STL")
-        png_render_options = {
-            "width": 1500,
-            "height": 1500,
-            "color_theme": "default",
-            "view": "top",
-            "zoom": 1.0,
-            "edge_width": 0,
-        }
+    assembly, has_steps, has_urinal = generate_map(room_data)
+    legend_type_count[(has_steps, has_urinal)] += 1
+    output_path = OUTPUT_DIR / f"{room_name}.stl"
+    assembly.export(str(output_path), "STL")
+    png_render_options = {
+        "width": 1500,
+        "height": 1500,
+        "color_theme": "default",
+        "view": "top",
+        "zoom": 1.0,
+        "edge_width": 0,
+    }
 
-        export_png = OUTPUT_DIR / f"{room_name}_top.png"
-        assembly.exportPNG(file_path=export_png.as_posix(), options=png_render_options)
-    except Exception as e:
-        print(f"Error generating room {room_name}: {e}")
+    export_png = OUTPUT_DIR / f"{room_name}.png"
+    assembly.exportPNG(file_path=export_png.as_posix(), options=png_render_options)
 
-print("Legend position: LEFT")
-for room_name, room_file in tqdm(ROOM_LIST):
-    try:
-        with open(Path(__file__).parent.parent.parent / "out_json" / room_file, "r") as f:
-            room_data = json.load(f)
+print("Legend type counts:")
+for (has_steps, has_urinal), count in legend_type_count.items():
+    print(f"  Steps: {has_steps}, Urinal: {has_urinal} => {count}")
 
-        assembly = generate_map(room_data, legend_top=True)
-        output_path = OUTPUT_DIR / f"{room_name}_left.stl"
-        assembly.export(str(output_path), "STL")
-        png_render_options = {
-            "width": 1500,
-            "height": 1500,
-            "color_theme": "default",
-            "view": "top",
-            "zoom": 1.0,
-            "edge_width": 0,
-        }
-
-        export_png = OUTPUT_DIR / f"{room_name}_left.png"
-        assembly.exportPNG(file_path=export_png.as_posix(), options=png_render_options)
-    except Exception as e:
-        print(f"Error generating room {room_name}: {e}")
+print("Generting legends")
+steps_false_urinal_false = generate_legend(False, False)
+steps_false_urinal_true = generate_legend(False, True)
+steps_true_urinal_false = generate_legend(True, False)
+steps_true_urinal_true = generate_legend(True, True)
+steps_false_urinal_false.export(
+    str(OUTPUT_DIR / "legend_stepsFalse_urinalFalse.stl"), "STL"
+)
+steps_false_urinal_true.export(
+    str(OUTPUT_DIR / "legend_stepsFalse_urinalTrue.stl"), "STL"
+)
+steps_true_urinal_false.export(
+    str(OUTPUT_DIR / "legend_stepsTrue_urinalFalse.stl"), "STL"
+)
+steps_true_urinal_true.export(
+    str(OUTPUT_DIR / "legend_stepsTrue_urinalTrue.stl"), "STL"
+)
+png_render_options = {
+    "width": 800,
+    "height": 800,
+    "color_theme": "default",
+    "view": "top",
+    "zoom": 1.0,
+    "edge_width": 0,
+}
+export_png = OUTPUT_DIR / f"legend_stepsFalse_urinalFalse.png"
+steps_false_urinal_false.exportPNG(
+    file_path=export_png.as_posix(), options=png_render_options
+)
+export_png = OUTPUT_DIR / f"legend_stepsFalse_urinalTrue.png"
+steps_false_urinal_true.exportPNG(
+    file_path=export_png.as_posix(), options=png_render_options
+)
+export_png = OUTPUT_DIR / f"legend_stepsTrue_urinalFalse.png"
+steps_true_urinal_false.exportPNG(
+    file_path=export_png.as_posix(), options=png_render_options
+)
+export_png = OUTPUT_DIR / f"legend_stepsTrue_urinalTrue.png"
+steps_true_urinal_true.exportPNG(
+    file_path=export_png.as_posix(), options=png_render_options
+)

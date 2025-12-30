@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="15.75mm"
+   height="13.25mm"
+   viewBox="0 0 15.75 13.25"
+   version="1.1"
+   id="svg1"
+   inkscape:version="1.4.2 (ebf0e940, 2025-05-08)"
+   sodipodi:docname="sink3_base.svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="true"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:document-units="mm"
+     showgrid="true"
+     showborder="false"
+     inkscape:zoom="9.3662847"
+     inkscape:cx="31.549329"
+     inkscape:cy="22.687758"
+     inkscape:window-width="1712"
+     inkscape:window-height="960"
+     inkscape:window-x="0"
+     inkscape:window-y="35"
+     inkscape:window-maximized="0"
+     inkscape:current-layer="svg1">
+    <inkscape:grid
+       id="grid1"
+       units="mm"
+       originx="-0.12499999"
+       originy="-9.625"
+       spacingx="0.49999999"
+       spacingy="0.49999999"
+       empcolor="#0099e5"
+       empopacity="0.30196078"
+       color="#0099e5"
+       opacity="0.14901961"
+       empspacing="5"
+       enabled="true"
+       visible="true" />
+  </sodipodi:namedview>
+  <defs
+     id="defs1" />
+  <path
+     style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:1;stroke-linecap:butt;stroke-linejoin:round;stroke-dasharray:none;stroke-dashoffset:1.13386;stroke-opacity:1;paint-order:stroke fill markers"
+     d="m 3.1250002,8.7500001 c 0,2.3250579 1.425,3.9999999 4.75,3.9999999 C 11.2,12.75 12.625,10.819957 12.625,8.75 12.625,6.6800431 11.2,4.7500003 7.8750002,4.7500003 c -3.325,0 -4.75,1.6749417 -4.75,3.9999998 z"
+     id="path3"
+     sodipodi:nodetypes="asasa" />
+  <path
+     style="fill:none;fill-opacity:1;stroke:#000000;stroke-width:1;stroke-linecap:butt;stroke-linejoin:round;stroke-dasharray:none;stroke-dashoffset:1.13386;stroke-opacity:1;paint-order:stroke fill markers"
+     d="M 3.125,8.75 H 0 V -0.4995 H 15.75 V 8.75 h -3.125"
+     id="path4"
+     sodipodi:nodetypes="cccccc" />
+</svg>

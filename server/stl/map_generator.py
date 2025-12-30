@@ -7,12 +7,14 @@ UNIT_MM_FACTOR = 19.0
 WALL_WIDTH = 1.5
 WALL_HEIGHT = 1.5
 SYMBOL_HIGHT = WALL_HEIGHT
+STAIR_SYMBOL_HEIGHT = WALL_HEIGHT * 0.8
+STAIR_SYMBOL_WIDTH = 10.0
 OFFSET_WALL = 3.0 + WALL_WIDTH / 2;
 SYMBOL_OFFSET = {
     "WC": OFFSET_WALL,
     "Urinal": OFFSET_WALL,
     "Sink": WALL_WIDTH / 2,
-    "Entry": 2,
+    "Entry": -2.5,
 }
 PADDING = 5.0
 BORDER_DISTANCE = 2.0
@@ -95,64 +97,8 @@ def _json_wall_cq(points, closed):
     return wall
 
 
-def generate_map(data, legend_top) -> cq.Assembly:
+def generate_legend(has_steps: bool, has_urinal: bool) -> cq.Assembly:
     a = cq.Assembly()
-    tactile_map = cq.Workplane("XY")
-
-    walls = cq.Workplane("XY")
-    for layer in data["sourceWalls"]:
-        for segment in layer["segments"]:
-            points = _segment_json_convert(segment)
-            walls.add(_json_wall_cq(points, segment["closed"]))
-
-    wc_locations = []
-    for layer in data["symbols"]:
-        if layer["layerName"] == "WC1_45_65":
-            wc_locations = layer["locations"]
-
-    wc_locations = _location_json_convert(wc_locations)
-    wc_icon_dims = cq.importers.importDXF("../../src/symbols/wc.dxf").combine().objects[0].BoundingBox() # type: ignore
-
-    wc_symbols_add = _create_wc_symbol(wc_locations, wc_icon_dims)
-    wb_locations = []
-    for layer in data["symbols"]:
-        if layer["layerName"] == "WB1_50_45":
-            wb_locations = layer["locations"]
-
-    wb_locations = _location_json_convert(wb_locations)
-    orig_sink_dims = cq.importers.importDXF("../../src/symbols/sink.dxf").combine().objects[0].BoundingBox()  # type: ignore
-    wb_base_dims = cq.importers.importDXF("../../src/symbols/sink2_base.dxf").combine().objects[0].BoundingBox()  # type: ignore
-    wb_cut_dims = cq.importers.importDXF("../../src/symbols/sink2_cut.dxf").combine().objects[0].BoundingBox()  # type: ignore
-
-    wb_symbols = _create_wb_symbols(wb_locations, wb_base_dims, wb_cut_dims, walls)
-
-    uri_locations = []
-    has_urinal = False
-    for layer in data["symbols"]:
-        if layer["layerName"] == "URI_35-5_40":
-            has_urinal = True
-            uri_locations = layer["locations"]
-    uri_locations = _location_json_convert(uri_locations)
-    uri_icon_dims = cq.importers.importDXF("../../src/symbols/urinal.dxf").combine().objects[0].BoundingBox() # type: ignore
-
-    uri_symbols_add = _create_uri_symbols(uri_locations, uri_icon_dims)
-
-    entry_locations = []
-    for layer in data["symbols"]:
-        if layer["layerName"] == "Entry":
-            entry_locations = layer["locations"]
-
-    entry_locations = _location_json_convert(entry_locations)
-    entry_icon_dims = cq.importers.importDXF("../../src/symbols/P05_37x30.dxf").combine().objects[0].BoundingBox() # type: ignore
-
-    entry_symbols_add = _create_entry_symbols(entry_locations, entry_icon_dims)
-
-    tactile_map.add(walls)
-    tactile_map.add(wc_symbols_add)
-    tactile_map.add(wb_symbols)
-    tactile_map.add(uri_symbols_add)
-    tactile_map.add(entry_symbols_add)
-
     legend = cq.Workplane("XY")
 
     legend_entries_parts = []
@@ -161,6 +107,8 @@ def generate_map(data, legend_top) -> cq.Assembly:
             "../../src/symbols/P05_37x30.dxf", "position", rotate=False
         )
     )
+    if has_steps:
+        legend_entries_parts.append(_create_legend_entry_steps())
 
     legend_entries_parts.append(
         _create_legend_entry("../../src/symbols/wc.dxf", "toilet", rotate=True)
@@ -214,18 +162,8 @@ def generate_map(data, legend_top) -> cq.Assembly:
 
     legend_box = legend.combine().objects[0].BoundingBox()  # type: ignore
 
-    tactile_map = tactile_map.combine()
-    tactile_map = tactile_map.mirror("XZ")
-    tactile_map_box = tactile_map.objects[0].BoundingBox()  # type: ignore
-    tactile_map = tactile_map.translate((-tactile_map_box.xmin, 0, 0))
-    if legend_top:
-        tactile_map = tactile_map.translate((0, -legend_box.ylen - PADDING, 0))
-    else:
-        tactile_map = tactile_map.translate((legend_box.xlen + PADDING, 0, 0))
-
     content = cq.Workplane("XY")
     content = content.add(legend)
-    content = content.add(tactile_map)
 
     content_box = content.combine().objects[0].BoundingBox()  # type: ignore
 
@@ -266,6 +204,142 @@ def generate_map(data, legend_top) -> cq.Assembly:
     )
 
     return a
+
+
+def generate_map(data) -> tuple[cq.Assembly, bool, bool]:  # map, has_steps, has_urinal
+    a = cq.Assembly()
+    tactile_map = cq.Workplane("XY")
+
+    walls = cq.Workplane("XY")
+    for layer in data["sourceWalls"]:
+        for segment in layer["segments"]:
+            points = _segment_json_convert(segment)
+            walls.add(_json_wall_cq(points, segment["closed"]))
+
+    has_steps = "stairline" in data
+    step_symbol = cq.Workplane("XY")
+    if has_steps:
+        stairline = data["stairline"]
+        stair_points = [
+            (_units_to_mm(stairline["p0"]["x"]), _units_to_mm(stairline["p0"]["y"])),
+            (_units_to_mm(stairline["p1"]["x"]), _units_to_mm(stairline["p1"]["y"])),
+        ]
+        step_part_z = STAIR_SYMBOL_HEIGHT / 3
+
+        top_y = min(stair_points[0][1], stair_points[1][1])
+        bottom_y = max(stair_points[0][1], stair_points[1][1])
+        left_x = min(stair_points[0][0], stair_points[1][0])
+        right_x = max(stair_points[0][0], stair_points[1][0])
+
+        left_x = (left_x + right_x) / 2 - STAIR_SYMBOL_WIDTH / 2
+        right_x = left_x + STAIR_SYMBOL_WIDTH
+
+        step_width = (right_x - left_x) / 3
+        step_height = bottom_y - top_y
+
+        for i in [0, 1, 2]:
+            step_symbol.add(
+                cq.Workplane()
+                .box(step_width, step_height, (i + 1) * step_part_z, centered=False)
+                .translate((left_x + i * step_width, top_y, 0))
+            )
+
+    wc_locations = []
+    for layer in data["symbols"]:
+        if layer["layerName"] == "WC1_45_65":
+            wc_locations = layer["locations"]
+
+    wc_locations = _location_json_convert(wc_locations)
+    wc_icon_dims = cq.importers.importDXF("../../src/symbols/wc.dxf").combine().objects[0].BoundingBox()  # type: ignore
+
+    wc_symbols_add = _create_wc_symbol(wc_locations, wc_icon_dims)
+    wb_locations = []
+    for layer in data["symbols"]:
+        if layer["layerName"] == "WB1_50_45":
+            wb_locations = layer["locations"]
+
+    wb_locations = _location_json_convert(wb_locations)
+    orig_sink_dims = cq.importers.importDXF("../../src/symbols/sink.dxf").combine().objects[0].BoundingBox()  # type: ignore
+    wb_base_dims = cq.importers.importDXF("../../src/symbols/sink2_base.dxf").combine().objects[0].BoundingBox()  # type: ignore
+    wb_cut_dims = cq.importers.importDXF("../../src/symbols/sink2_cut.dxf").combine().objects[0].BoundingBox()  # type: ignore
+
+    wb_symbols = _create_wb_symbols(wb_locations, wb_base_dims, wb_cut_dims, walls)
+
+    uri_locations = []
+    has_urinal = False
+    for layer in data["symbols"]:
+        if layer["layerName"] == "URI_35-5_40":
+            has_urinal = True
+            uri_locations = layer["locations"]
+    uri_locations = _location_json_convert(uri_locations)
+    uri_icon_dims = cq.importers.importDXF("../../src/symbols/urinal.dxf").combine().objects[0].BoundingBox()  # type: ignore
+
+    uri_symbols_add = _create_uri_symbols(uri_locations, uri_icon_dims)
+
+    entry_locations = []
+    for layer in data["symbols"]:
+        if layer["layerName"] == "Entry":
+            entry_locations = layer["locations"]
+
+    entry_locations = _location_json_convert(entry_locations)
+    entry_icon_dims = cq.importers.importDXF("../../src/symbols/P05_37x30.dxf").combine().objects[0].BoundingBox()  # type: ignore
+
+    entry_symbols_add = _create_entry_symbols(entry_locations, entry_icon_dims)
+
+    tactile_map.add(walls)
+    tactile_map.add(step_symbol)
+    tactile_map.add(wc_symbols_add)
+    tactile_map.add(wb_symbols)
+    tactile_map.add(uri_symbols_add)
+    tactile_map.add(entry_symbols_add)
+
+    tactile_map = tactile_map.combine()
+    tactile_map = tactile_map.mirror("XZ")
+    tactile_map_box = tactile_map.objects[0].BoundingBox()  # type: ignore
+    tactile_map = tactile_map.translate((-tactile_map_box.xmin, 0, 0))
+
+    content = cq.Workplane("XY")
+    content = content.add(tactile_map)
+
+    content_box = content.combine().objects[0].BoundingBox()  # type: ignore
+
+    sign_width = PADDING + content_box.xlen + PADDING
+    sign_height = PADDING + content_box.ylen + PADDING
+
+    border = (
+        cq.Workplane()
+        .box(
+            sign_width - BORDER_DISTANCE * 2,
+            sign_height - BORDER_DISTANCE * 2,
+            BORDER_THICKNESS,
+        )
+        .edges("|Z")
+        .fillet(CORNER_RADIUS - BORDER_DISTANCE)
+        .faces("+Z or -Z")
+        .shell(BORDER_THICKNESS)
+        .translate((sign_width / 2, -sign_height / 2, 0))
+    )
+    background = (
+        cq.Workplane()
+        .box(sign_width, sign_height, THICKNESS)
+        .edges("|Z")
+        .fillet(CORNER_RADIUS)
+        .translate((sign_width / 2, -sign_height / 2, 0))
+    )
+
+    a.add(background, name="background", color=cq.Color("gray4"))
+    a.add(
+        border.translate((0, 0, (THICKNESS + BORDER_THICKNESS) / 2)),
+        name="border",
+        color=cq.Color("white"),
+    )
+    a.add(
+        content.translate((PADDING, -PADDING, THICKNESS / 2)),
+        name="content",
+        color=cq.Color("white"),
+    )
+
+    return a, has_steps, has_urinal
 
 
 def _create_wc_symbol(locations, wc_icon_dims) -> cq.Workplane:
@@ -537,6 +611,33 @@ def _generate_braille(string: str):
         .translate((d * 2, 0, 0))
     )
     return r
+
+
+def _create_legend_entry_steps() -> (
+    tuple[cq.Workplane, cq.Workplane, cq.Workplane]
+):  # text, symbol, braille
+    legend_text = _generate_text("steps", FONT_SIZE_LEGEND, rounded_chamfer=False)
+
+    step_symbol = cq.Workplane("XY")
+    step_part_z = SYMBOL_HIGHT / 3
+    step_width = 12.0 / 3
+    step_height = 8.0
+
+    for i in [0, 1, 2]:
+        step_symbol.add(
+            cq.Workplane()
+            .box(step_width, step_height, (i + 1) * step_part_z, centered=False)
+            .translate((i * step_width, 0, 0))
+        )
+    step_symbol = step_symbol.combine().edges("|Z").fillet(1)
+
+    legend_symbol_box = step_symbol.combine().objects[0].BoundingBox()  # type: ignore
+    step_symbol = step_symbol.translate(
+        (-legend_symbol_box.xmin, -legend_symbol_box.ymax, 0)
+    )
+
+    legend_braille = _generate_braille(_strToBraille("steps"))
+    return (legend_text, step_symbol, legend_braille)
 
 
 def _create_legend_entry(
