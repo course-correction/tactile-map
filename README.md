@@ -1,8 +1,26 @@
 # Note
 
-This is not useable by the general public. I will get it in a better state during the next year.
+This is not useable by the general public. I will get it in a better state during the next year. Also see the [corresponding issue ticket](/../../issues/1).
 
 ~David
+
+# Purpose
+
+To take somethling like
+
+![Screenshot of CAD file of a floor plan opened in Autodesk](/docs/cad.png)
+
+edit in this sofware like
+
+![Screenshot showing an editor for the same room](/docs/screenshot.png)
+
+which gets you a tactile map like
+
+![Photo of a tactile map of the same room](/docs/photo.jpg)
+
+This allows for the efficient creation of tactile indoor maps in mass. It enabled the creation of 41 tactile maps for toilets of the [Congress Center Hamburg (CCH)](https://www.cch.de/en/). This was done for [39C3](https://de.wikipedia.org/wiki/Chaos_Communication_Congress), an event with 16,000 visitors.
+
+**All** public toilets were equipped with a tactile map for orientation.
 
 # Installation
 
