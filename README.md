@@ -1,3 +1,9 @@
+# Note
+
+This is not useable by the general public. I will get it in a better state during the next year.
+
+~David
+
 # Installation
 
 ```
