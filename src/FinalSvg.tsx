@@ -1,5 +1,5 @@
 import { cloneElement, useMemo } from "react";
-import { MapDataManager } from "./map-data";
+import { MapDataManager, SYMBOL_OFFSET_MM } from "./map-data";
 import * as d3 from "d3";
 
 export function FinalSvg({
@@ -7,59 +7,18 @@ export function FinalSvg({
 }: {
   mapDataManager: MapDataManager;
 }) {
-  const unitMm = 19.0;
-  // eslint-disable-next-line prefer-const
-  let [minX, minY, width, height] = useMemo(() => {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const wallLayer of mapDataManager.renderWalls()) {
-      for (const segment of wallLayer.segments) {
-        for (const point of segment.points) {
-          minX = Math.min(minX, point.x);
-          minY = Math.min(minY, point.y);
-          maxX = Math.max(maxX, point.x);
-          maxY = Math.max(maxY, point.y);
-        }
-      }
-    }
+  const unitMm = mapDataManager.mmPerUnit;
+  const layout = useMemo(() => mapDataManager.finalLayout(), [mapDataManager]);
+  if (!layout) {
+    return <p className="p-4">Nothing to export yet: the map has no walls.</p>;
+  }
+  const [viewBoxMinX, viewBoxMinY, viewBoxWidth, viewBoxHeight] =
+    layout.viewBox;
+  const wallThicknessUnits = layout.wallThicknessUnits;
+  const physicalWidthMm = layout.widthMm;
+  const physicalHeightMm = layout.heightMm;
 
-    for (const symbolLayer of mapDataManager
-      .renderSymbols()
-      .filter((layer) => layer.getLayerName() == "Entry")) {
-      for (const { pos: point } of symbolLayer.getPositions()) {
-        minX = Math.min(minX, point.x - 6.0 / unitMm);
-        minY = Math.min(minY, point.y - 6.0 / unitMm);
-        maxX = Math.max(maxX, point.x + 6.0 / unitMm);
-        maxY = Math.max(maxY, point.y + 6.0 / unitMm);
-      }
-    }
-    return [minX, minY, maxX - minX, maxY - minY];
-  }, [mapDataManager]);
-
-  //height += 6.0 / unitMm; // extra space for entry arrow
-
-  const wallThicknessMm = 1.5;
-  const wallThicknessUnits = wallThicknessMm / unitMm;
-
-  // add wall thickness to viewbox
-  const extraThicknessUnits = wallThicknessUnits / 2;
-  const viewBoxMinX = minX - extraThicknessUnits;
-  const viewBoxMinY = minY - extraThicknessUnits;
-  const viewBoxWidth = width + extraThicknessUnits * 2;
-  const viewBoxHeight = height + extraThicknessUnits * 2;
-  const physicalWidthMm = viewBoxWidth * unitMm;
-  const physicalHeightMm = viewBoxHeight * unitMm;
-
-  const offsetMmMargin = 3.0 + wallThicknessMm / 2;
-  const offsetMmWall = wallThicknessMm / 2;
-  const symbolOffsetMm = new Map<string, number>([
-    ["WC", offsetMmMargin],
-    ["Urinal", offsetMmMargin],
-    ["Sink", -0.1],
-    ["Entry", -2.5],
-  ]);
+  const symbolOffsetMm = SYMBOL_OFFSET_MM;
 
   return (
     <svg

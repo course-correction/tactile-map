@@ -1,8 +1,10 @@
 import {
   ChangeEvent,
+  cloneElement,
   ComponentType,
   ReactNode,
   RefObject,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -12,19 +14,43 @@ import * as d3 from "d3";
 import * as modD3Axis from "./mod-d3-axis";
 import { Line, Point, PointSet, PointSetId, Poly } from "./geometry";
 import {
-  DeletePointOperation,
+  backgroundCorners,
+  backgroundTransform,
   MapDataManager,
   MapOperation,
   MovePointOperation,
+  NATIVE_SYMBOL_TYPES,
+  NativeSymbolLayer,
   RemoveLayerOperation,
   SetEntryOperation,
+  SYMBOL_OFFSET_MM,
   SymbolReplaceOperation,
 } from "./map-data";
+import {
+  AddSymbolTool,
+  BackgroundTool,
+  CompanionDescriptor,
+  CompanionPortal,
+  DrawWallTool,
+  EditorContext,
+  Hint,
+  NumberField,
+  ScalePanel,
+  SelectTool,
+  SnapSettings,
+} from "./editor-tools";
 import { FinalSvg } from "./FinalSvg";
+import { SetScaleOperation } from "./edit-operations";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
-function OpenCad({ onFileSelected }: { onFileSelected: (f: File) => void }) {
+function OpenCad({
+  onFileSelected,
+  onNewEmpty,
+}: {
+  onFileSelected: (f: File) => void;
+  onNewEmpty: () => void;
+}) {
   function handleFileInputchange(event: ChangeEvent<HTMLInputElement>): void {
     if (event.target.files == null) {
       return;
@@ -34,14 +60,23 @@ function OpenCad({ onFileSelected }: { onFileSelected: (f: File) => void }) {
   }
 
   return (
-    <div className="pointer-events-auto place-self-center border p-5">
-      <p>Select XDF or native file</p>
-      <input
-        className="file: file:rounded file:border-2 file:border-black file:bg-blue-400 file:p-2 file:text-white hover:file:border-2 hover:file:border-black hover:file:bg-blue-300"
-        type="file"
-        accept="*"
-        onChange={handleFileInputchange}
-      />
+    <div className="pointer-events-auto place-self-center space-y-6 border p-5">
+      <div className="space-y-2">
+        <p>Start from scratch</p>
+        <Button onClick={onNewEmpty}>New empty map</Button>
+        <p className="max-w-80 text-sm text-gray-600">
+          A PDF, SVG, PNG or JPEG floor plan can be added as background to trace over.
+        </p>
+      </div>
+      <div className="space-y-2">
+        <p>Open a DXF file or a saved map (.json)</p>
+        <input
+          className="file: file:rounded file:border-2 file:border-black file:bg-blue-400 file:p-2 file:text-white hover:file:border-2 hover:file:border-black hover:file:bg-blue-300"
+          type="file"
+          accept="*"
+          onChange={handleFileInputchange}
+        />
+      </div>
     </div>
   );
 }
@@ -50,10 +85,14 @@ function Button({
   children,
   onClick,
   pressed = false,
+  title,
+  disabled = false,
 }: {
   children: ReactNode;
   onClick: () => void;
   pressed?: boolean;
+  title?: string;
+  disabled?: boolean;
 }) {
   const className =
     "cursor-pointer p-2 text-lg text-black outline outline-offset-0 outline-gray-500 transition  group-hover:outline-black hover:outline-2 hover:-outline-offset-1 hover:outline-black";
@@ -67,7 +106,9 @@ function Button({
         onClick();
       }}
       type="button"
-      className={`${className} ${bgClass}`}
+      title={title}
+      disabled={disabled}
+      className={`${className} ${bgClass} disabled:cursor-default disabled:opacity-40`}
     >
       {children}
     </button>
@@ -76,72 +117,79 @@ function Button({
 
 function Tools({
   activeTool,
-  onClip,
-  onSurfaceCenterline,
-  onHelperline,
-  onSnapEnds,
-  onEntrySelect,
-  onDeletePoint,
-  onMovePoint,
+  onToggleTool,
+  onUndo,
+  onRedo,
+  canUndo,
+  canRedo,
+  onFitView,
   onSave,
   onPreview,
+  showCadTools,
+  onToggleCadTools,
 }: {
   activeTool: SelectedTool;
-  onClip: () => void;
-  onSurfaceCenterline: () => void;
-  onHelperline: () => void;
-  onSnapEnds: () => void;
-  onEntrySelect: () => void;
-  onDeletePoint: () => void;
-  onMovePoint: () => void;
+  onToggleTool: (tool: SelectedTool) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onFitView: () => void;
   onSave: () => void;
   onPreview: () => void;
+  showCadTools: boolean;
+  onToggleCadTools: () => void;
 }) {
+  const toolButton = (tool: SelectedTool, label: string, title?: string) => (
+    <Button
+      onClick={() => {
+        onToggleTool(tool);
+      }}
+      pressed={activeTool == tool}
+      title={title}
+    >
+      {label}
+    </Button>
+  );
+
   return (
-    <div className="group pointer-events-auto fixed -right-px -bottom-px -left-px border border-gray-500 bg-white/50 p-5 backdrop-blur-[1px] transition duration-350 ease-out hover:backdrop-blur-[3px]">
-      <div className="relative left-[50%] w-fit translate-x-[-50%] space-x-px">
-        <Button onClick={onClip} pressed={activeTool == SelectedTool.Clip}>
-          Kladderadatsch
-        </Button>
-        <Button
-          onClick={onSurfaceCenterline}
-          pressed={activeTool == SelectedTool.Centerline}
-        >
-          Surface to Centerline
-        </Button>
-        <Button
-          onClick={onHelperline}
-          pressed={activeTool == SelectedTool.Helperline}
-        >
-          Add Helperline
-        </Button>
-        <Button
-          onClick={onSnapEnds}
-          pressed={activeTool == SelectedTool.SnapEnds}
-        >
-          Snap ends
-        </Button>
-        <Button
-          onClick={onEntrySelect}
-          pressed={activeTool == SelectedTool.EntrySelect}
-        >
-          Select Entry
-        </Button>
-        <Button
-          onClick={onDeletePoint}
-          pressed={activeTool == SelectedTool.DeletePoint}
-        >
-          Remove Point
-        </Button>
-        <Button
-          onClick={onMovePoint}
-          pressed={activeTool == SelectedTool.NodeMove}
-        >
-          Move Point
-        </Button>
-        <Button onClick={onSave}>SaveJson</Button>
-        <Button onClick={onPreview}>Preview</Button>
+    <div className="group pointer-events-auto fixed -right-px -bottom-px -left-px space-y-2 border border-gray-500 bg-white/50 p-3 backdrop-blur-[1px] transition duration-350 ease-out hover:backdrop-blur-[3px]">
+      <div className="relative left-[50%] flex w-fit translate-x-[-50%] flex-wrap justify-center gap-x-4 gap-y-1">
+        <div className="space-x-px">
+          {toolButton(SelectedTool.Select, "Select / Move", "V")}
+          {toolButton(SelectedTool.DrawWall, "Draw Wall", "W")}
+          {toolButton(SelectedTool.AddSymbol, "Add Symbol", "S")}
+          {toolButton(SelectedTool.EntrySelect, "Add Entry", "E")}
+          {toolButton(SelectedTool.Background, "Background", "B")}
+        </div>
+        <div className="space-x-px">
+          <Button onClick={onUndo} disabled={!canUndo} title="Ctrl+Z">
+            Undo
+          </Button>
+          <Button onClick={onRedo} disabled={!canRedo} title="Ctrl+Shift+Z">
+            Redo
+          </Button>
+          <Button onClick={onFitView} title="F">
+            Fit view
+          </Button>
+        </div>
+        <div className="space-x-px">
+          <Button onClick={onSave}>SaveJson</Button>
+          <Button onClick={onPreview}>Preview</Button>
+          <Button onClick={onToggleCadTools} pressed={showCadTools}>
+            CAD import tools (buggy) {showCadTools ? "▾" : "▸"}
+          </Button>
+        </div>
       </div>
+      {showCadTools && (
+        <div className="relative left-[50%] w-fit translate-x-[-50%] space-x-px">
+          {toolButton(SelectedTool.Clip, "Kladderadatsch")}
+          {toolButton(SelectedTool.Centerline, "Surface to Centerline")}
+          {toolButton(SelectedTool.Helperline, "Add Helperline")}
+          {toolButton(SelectedTool.SnapEnds, "Snap ends")}
+          {toolButton(SelectedTool.NodeMove, "Move Point")}
+        </div>
+      )}
     </div>
   );
 }
@@ -168,6 +216,7 @@ function LayerSelect({
   onVisibleWallLayersChange,
   onVisibleSymbolLayersChange,
   onDeleteInactiveLayers,
+  children,
 }: {
   visibleWallLayers: string[];
   visibleSymbolLayers: string[];
@@ -175,9 +224,10 @@ function LayerSelect({
   onVisibleWallLayersChange: (visibleWallLayers: string[]) => void;
   onVisibleSymbolLayersChange: (visibleSymbolLayers: string[]) => void;
   onDeleteInactiveLayers: () => void;
+  children?: ReactNode;
 }) {
   return (
-    <div className="pointer-events-auto fixed -top-px -left-px space-y-3 rounded-br-3xl border border-gray-500 bg-white/80 p-5 backdrop-blur-[3px] transition duration-350 ease-out hover:backdrop-blur-[5px]">
+    <div className="pointer-events-auto fixed -top-px -left-px max-h-[calc(100dvh-9rem)] space-y-3 overflow-y-auto rounded-br-3xl border border-gray-500 bg-white/80 p-5 backdrop-blur-[3px] transition duration-350 ease-out hover:backdrop-blur-[5px]">
       <h2 className="text-xl">Wall layers</h2>
       <fieldset>
         {mapDataManager.getAvailableWallLayers().map((layer) => {
@@ -245,6 +295,7 @@ function LayerSelect({
       >
         Delete Inactive
       </Button>
+      {children}
     </div>
   );
 }
@@ -844,49 +895,6 @@ function EntrySelectTool({
   );
 }
 
-function RemovePointTool({
-  mapDataManager,
-  selectedLayers,
-  onDelete,
-}: {
-  mapDataManager: MapDataManager;
-  selectedLayers: string[];
-  onDelete: (op: DeletePointOperation) => void;
-}) {
-  const selectables = useMemo(() => {
-    const res = mapDataManager
-      .renderWalls()
-      .filter((wallLayer) => selectedLayers.includes(wallLayer.layerName))
-      .flatMap((wallLayer) => wallLayer.segments)
-      .flatMap((segment) =>
-        segment.points.map((p, idx) => {
-          return { point: p, segmentId: segment.id, pointIndex: idx };
-        }),
-      );
-
-    return res;
-  }, [mapDataManager, selectedLayers]);
-
-  const selectablesDom = Array.from(selectables.values()).map((p) => {
-    return (
-      <circle
-        key={`${p.segmentId.toString()}|${p.pointIndex.toString()}`}
-        r={0.1} // TODO: Connect to zoom translation
-        cx={p.point.x}
-        cy={p.point.y}
-        className="stroke cursor-pointer fill-white stroke-black hover:fill-red-500"
-        vectorEffect="non-scaling-stroke"
-        // TODO: check if parent should handle with on listener
-        onClick={() => {
-          onDelete(new DeletePointOperation(p.segmentId, p.pointIndex));
-        }}
-      />
-    );
-  });
-
-  return <g>{selectablesDom}</g>;
-}
-
 enum NodeMoveDirection {
   Both,
   Horizontal,
@@ -1145,14 +1153,24 @@ function CadSvg({
   onAddCenterline,
   onSnapEnds,
   onSelectEntry,
-  onDeletePoint,
   onMovePoint,
+  showBackground,
+  fitRequest,
+  renderOverlay,
 }: {
   mapDataManager: MapDataManager;
   visibleWallLayers: string[];
   visibleSymbolLayers: string[];
   setCompanion: (companion: CompanionDescriptor) => void;
   activeTool: SelectedTool;
+  showBackground: boolean;
+  /** Increment to fit the view to the content. */
+  fitRequest: number;
+  renderOverlay?: (args: {
+    svgRef: RefObject<SVGSVGElement | null>;
+    zoomGroupRef: RefObject<SVGGElement | null>;
+    zoomK: number;
+  }) => ReactNode;
   onClipResult: (clipPoly: Poly) => void;
   onAddHelpline: (helpline: [Point, Point]) => void;
   onAddCenterline: (
@@ -1164,7 +1182,6 @@ function CadSvg({
     symbolUpdate: { layer: string; positionDeltas: Point[] }[],
   ) => void;
   onSelectEntry: (line: [Point, Point]) => void;
-  onDeletePoint: (op: DeletePointOperation) => void;
   onMovePoint: (op: MovePointOperation) => void;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -1205,6 +1222,35 @@ function CadSvg({
     );
   }
 
+  const zoomRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown>>(null);
+  const [zoomK, setZoomK] = useState(1);
+  const mapRef = useRef(mapDataManager);
+  mapRef.current = mapDataManager;
+
+  const fitView = useCallback((animate: boolean) => {
+    if (!svgRef.current || !zoomRef.current) {
+      return;
+    }
+    const { width, height } = svgRef.current.getBoundingClientRect();
+    const b = contentBounds(mapRef.current);
+    const bw = Math.max(b.maxX - b.minX, 0.5);
+    const bh = Math.max(b.maxY - b.minY, 0.5);
+    const k = Math.min(width / bw, height / bh) * 0.75;
+    const t = d3.zoomIdentity
+      .translate(
+        width / 2 - (k * (b.minX + b.maxX)) / 2,
+        height / 2 - (k * (b.minY + b.maxY)) / 2,
+      )
+      .scale(k);
+    const svg = d3.select(svgRef.current);
+    if (animate) {
+      svg.transition().duration(400).call(zoomRef.current.transform, t);
+    } else {
+      svg.call(zoomRef.current.transform, t);
+    }
+  }, []);
+
+  // Zoom / pan + axes. Set up once; edits must not reset the view.
   useEffect(() => {
     if (
       !svgRef.current ||
@@ -1227,23 +1273,16 @@ function CadSvg({
     gX.attr("transform", `translate(0,0)`).call(xAxis(xScale, width, height));
     gY.call(yAxis(yScale, width));
 
-    const contentBBox = gZoomRef.current.getBBox();
-    const translateExtent: [[number, number], [number, number]] = [
-      [
-        contentBBox.x - contentBBox.width / 7,
-        contentBBox.y - contentBBox.height / 7,
-      ],
-      [
-        contentBBox.x + contentBBox.width + contentBBox.width / 7,
-        contentBBox.y + contentBBox.height + contentBBox.height / 7,
-      ],
-    ];
-    const initialScale =
-      Math.min(width / contentBBox.width, height / contentBBox.height) * 0.75;
-
     const zoomBehavior = d3
-      .zoom()
-      .translateExtent(translateExtent)
+      .zoom<SVGSVGElement, unknown>()
+      .scaleExtent([0.5, 50000])
+      .filter((event: MouseEvent & { target: Element | null }) => {
+        // Elements marked with data-drag handle their own pointer dragging.
+        if (event.type !== "wheel" && event.target?.closest("[data-drag]")) {
+          return false;
+        }
+        return (!event.ctrlKey || event.type === "wheel") && !event.button;
+      })
       .on("zoom", (event: d3.D3ZoomEvent<SVGSVGElement, unknown>): void => {
         const transition = event.sourceEvent === null ? false : true;
         const t = event.transform;
@@ -1252,11 +1291,13 @@ function CadSvg({
         gX.call(xAxis(newX, width, height, transition));
         gY.call(yAxis(newY, width, transition));
         g.attr("transform", t.toString());
+        setZoomK((prev) => (Math.abs(prev - t.k) / prev > 0.02 ? t.k : prev));
       });
-
-    zoomBehavior.scaleTo(svg.transition(), initialScale);
+    zoomRef.current = zoomBehavior;
 
     svg.call(zoomBehavior);
+    svg.on("dblclick.zoom", null); // double click is used by the tools
+    fitView(false);
 
     const handleResize = () => {
       if (!svgRef.current || !gZoomRef.current) {
@@ -1276,7 +1317,7 @@ function CadSvg({
       gX.attr("transform", `translate(0,0)`);
 
       // Reapply zoom transform so axes redraw correctly
-      const t = d3.zoomTransform(gZoomRef.current);
+      const t = d3.zoomTransform(svgRef.current);
       const newX = t.rescaleX(xScale);
       const newY = t.rescaleY(yScale);
 
@@ -1290,12 +1331,40 @@ function CadSvg({
       svg.on(".zoom", null);
       window.removeEventListener("resize", handleResize);
     };
-  }, [mapDataManager]);
+  }, [fitView]);
+
+  useEffect(() => {
+    if (fitRequest > 0) {
+      fitView(true);
+    }
+  }, [fitRequest, fitView]);
+
+  const mmPerUnit = mapDataManager.mmPerUnit;
+  const nativeSymbolDefs = useMemo(
+    () =>
+      NATIVE_SYMBOL_TYPES.flatMap((type) => {
+        const [nodes, w, h] = new NativeSymbolLayer(
+          type,
+          [],
+          [],
+        ).renderSvgDefEntry();
+        return nodes.map((node) =>
+          // eslint-disable-next-line @eslint-react/no-clone-element
+          cloneElement(node, {
+            width: (w / mmPerUnit).toString(),
+            height: (h / mmPerUnit).toString(),
+          }),
+        );
+      }),
+    [mmPerUnit],
+  );
 
   const [symbolDefs, symbolInstances] = useMemo(() => {
     const symbols = mapDataManager.renderSymbols();
 
+    // Native symbols share the defs in nativeSymbolDefs.
     const symbolDefsDom = symbols
+      .filter((symbol) => !(symbol instanceof NativeSymbolLayer))
       .map((symbol) => {
         return {
           layer: symbol.getLayerName(),
@@ -1307,15 +1376,32 @@ function CadSvg({
           return { layer: layer, node: node };
         });
       });
-    const symbolInstancesDom = symbols.flatMap((symbol) => {
-      return symbol.renderSymbols(1);
+    const symbolInstancesDom = symbols.map((symbol, idx) => {
+      const name = symbol.getLayerName();
+      if (symbol instanceof NativeSymbolLayer) {
+        return (
+          <g
+            // eslint-disable-next-line @eslint-react/no-array-index-key
+            key={idx}
+            opacity={visibleSymbolLayers.includes(name) ? 1 : 0.3}
+          >
+            {symbol.renderSymbols(mmPerUnit, SYMBOL_OFFSET_MM.get(name))}
+          </g>
+        );
+      }
+      return (
+        // eslint-disable-next-line @eslint-react/no-array-index-key
+        <g key={idx}>{symbol.renderSymbols(1)}</g>
+      );
     });
 
     return [symbolDefsDom, symbolInstancesDom];
-  }, [mapDataManager]);
+  }, [mapDataManager, visibleSymbolLayers]);
+
+  const background = mapDataManager.background;
 
   return (
-    <svg ref={svgRef} className="fixed h-screen w-screen">
+    <svg ref={svgRef} className="fixed h-screen w-screen select-none">
       <style>
         {`
           .tick > line {
@@ -1337,7 +1423,21 @@ function CadSvg({
       <g id="y-axes" ref={gYRef} />
 
       <g ref={gZoomRef}>
+        {showBackground && background && (
+          <image
+            href={background.href}
+            x={background.x}
+            y={background.y}
+            width={background.width}
+            height={background.height}
+            transform={backgroundTransform(background)}
+            opacity={background.opacity}
+            preserveAspectRatio="none"
+            pointerEvents="none"
+          />
+        )}
         <defs>
+          {nativeSymbolDefs}
           {symbolDefs
             .filter(({ layer }) => visibleSymbolLayers.includes(layer))
             .map(({ layer, node }) => {
@@ -1441,13 +1541,6 @@ function CadSvg({
             }}
           />
         )}
-        {activeTool == SelectedTool.DeletePoint && (
-          <RemovePointTool
-            mapDataManager={mapDataManager}
-            selectedLayers={visibleWallLayers}
-            onDelete={onDeletePoint}
-          />
-        )}
         {activeTool == SelectedTool.NodeMove && (
           <NodeMoveTool
             mapDataManager={mapDataManager}
@@ -1456,6 +1549,7 @@ function CadSvg({
             setCompanion={setCompanion}
           />
         )}
+        {renderOverlay?.({ svgRef, zoomGroupRef: gZoomRef, zoomK })}
       </g>
     </svg>
   );
@@ -1495,33 +1589,81 @@ async function fetchCadJSON(bytes: ArrayBuffer): Promise<unknown> {
   return await response.json();
 }
 
-type CompanionDescriptor = {
-  Component: ComponentType;
-  props;
-} | null;
+/**
+ * Bounding box of the drawn map (walls and symbols). Falls back to the
+ * background while nothing is drawn, then to a default 20 x 15 m area.
+ */
+function contentBounds(map: MapDataManager): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const add = (x: number, y: number) => {
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  };
+  for (const layer of map.renderWalls()) {
+    for (const segment of layer.segments) {
+      for (const p of segment.points) {
+        add(p.x, p.y);
+      }
+    }
+  }
+  for (const layer of map.renderSymbols()) {
+    const offsetMm = SYMBOL_OFFSET_MM.get(layer.getLayerName());
+    for (const corner of layer.getFootprints(map.mmPerUnit, offsetMm).flat()) {
+      add(corner.x, corner.y);
+    }
+  }
+  if (!isFinite(minX) && map.background) {
+    for (const corner of backgroundCorners(map.background)) {
+      add(corner.x, corner.y);
+    }
+  }
+  if (!isFinite(minX)) {
+    return { minX: 0, minY: 0, maxX: 20, maxY: 15 };
+  }
+  return { minX, minY, maxX, maxY };
+}
 
 enum SelectedTool {
   None,
+  Select,
+  DrawWall,
+  AddSymbol,
+  Background,
   Clip,
   Centerline,
   Helperline,
   SnapEnds,
   EntrySelect,
-  DeletePoint,
   NodeMove,
 }
 
 function LineEdit({
   mapDataManager,
+  initialTool,
   onAddCenterline,
   onClipResult,
   onAddHelpline,
   onSnapEnds,
   onEditOperation,
+  onUndo,
+  onRedo,
+  canUndo,
+  canRedo,
   onSave,
   onPreview,
 }: {
   mapDataManager: MapDataManager;
+  initialTool: SelectedTool;
   onAddCenterline: (
     centerlines: { centerline: Line; sourceEdges: Line[] }[],
     face: Poly,
@@ -1533,18 +1675,68 @@ function LineEdit({
     symbolUpdate: { layer: string; positionDeltas: Point[] }[],
   ) => void;
   onEditOperation: (op: MapOperation) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
   onSave: () => void;
   onPreview: () => void;
 }) {
-  const [activeTool, setActiveTool] = useState<SelectedTool>(SelectedTool.None);
-  const [visibleWallLayers, setVisibleWallLayers] = useState<string[]>(
-    mapDataManager.getAvailableWallLayers(),
+  const [activeTool, setActiveTool] = useState<SelectedTool>(initialTool);
+  const [showCadTools, setShowCadTools] = useState(
+    initialTool === SelectedTool.None,
   );
-  const [visibleSymbolLayers, setVisibleSymbolLayers] = useState<string[]>(
-    mapDataManager.getAvailableSymbolLayers(),
+  // Track hidden (not visible) layers, so that newly created layers show up.
+  const [hiddenWallLayers, setHiddenWallLayers] = useState<string[]>([]);
+  const [hiddenSymbolLayers, setHiddenSymbolLayers] = useState<string[]>([]);
+  const [snapSettings, setSnapSettings] = useState<SnapSettings>({
+    grid: 0.05,
+    geometry: true,
+  });
+  const [showBackground, setShowBackground] = useState(true);
+  const [fitRequest, setFitRequest] = useState(0);
+
+  // Operation previewed while dragging; committed on release.
+  const [draft, setDraft] = useState<MapOperation | null>(null);
+  const displayMap = useMemo(
+    () => (draft ? mapDataManager.applyOperation(draft) : mapDataManager),
+    [draft, mapDataManager],
   );
 
+  const visibleWallLayers = useMemo(
+    () =>
+      mapDataManager
+        .getAvailableWallLayers()
+        .filter((l) => !hiddenWallLayers.includes(l)),
+    [mapDataManager, hiddenWallLayers],
+  );
+  const visibleSymbolLayers = useMemo(
+    () =>
+      mapDataManager
+        .getAvailableSymbolLayers()
+        .filter((l) => !hiddenSymbolLayers.includes(l)),
+    [mapDataManager, hiddenSymbolLayers],
+  );
+  function setVisibleWallLayers(visible: string[]) {
+    setHiddenWallLayers(
+      mapDataManager
+        .getAvailableWallLayers()
+        .filter((l) => !visible.includes(l)),
+    );
+  }
+  function setVisibleSymbolLayers(visible: string[]) {
+    setHiddenSymbolLayers(
+      mapDataManager
+        .getAvailableSymbolLayers()
+        .filter((l) => !visible.includes(l)),
+    );
+  }
+
   const [companion, setCompanion] = useState<CompanionDescriptor>(null);
+  // Panel host for the drawing tools (they render into it with a portal).
+  const [companionHost, setCompanionHost] = useState<HTMLDivElement | null>(
+    null,
+  );
 
   function setActiveToolWrapper(sourceTool: SelectedTool) {
     setActiveTool((selected) => {
@@ -1555,14 +1747,105 @@ function LineEdit({
     });
   }
 
+  const commitOperation = useCallback(
+    (op: MapOperation) => {
+      setDraft(null);
+      onEditOperation(op);
+    },
+    [onEditOperation],
+  );
+
+  const fitView = useCallback(() => {
+    setFitRequest((n) => n + 1);
+  }, []);
+
+  // Tool shortcuts
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+      ) {
+        return;
+      }
+      const tool = {
+        v: SelectedTool.Select,
+        w: SelectedTool.DrawWall,
+        s: SelectedTool.AddSymbol,
+        e: SelectedTool.EntrySelect,
+        b: SelectedTool.Background,
+      }[e.key];
+      if (tool !== undefined) {
+        setActiveTool(tool);
+      } else if (e.key === "f") {
+        fitView();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => {
+      window.removeEventListener("keydown", handler);
+    };
+  }, [fitView]);
+
   return (
     <div>
       <CadSvg
-        mapDataManager={mapDataManager}
+        mapDataManager={displayMap}
         visibleWallLayers={visibleWallLayers}
         visibleSymbolLayers={visibleSymbolLayers}
         activeTool={activeTool}
         setCompanion={setCompanion}
+        showBackground={showBackground}
+        fitRequest={fitRequest}
+        renderOverlay={({ svgRef, zoomGroupRef, zoomK }) => {
+          const ctx: EditorContext = {
+            map: displayMap,
+            visibleWallLayers,
+            visibleSymbolLayers,
+            svgRef,
+            zoomGroupRef,
+            zoomK,
+            snap: snapSettings,
+            onDraft: setDraft,
+            onCommit: commitOperation,
+            companionHost,
+            onFitView: fitView,
+          };
+          switch (activeTool) {
+            case SelectedTool.Select:
+              return <SelectTool ctx={ctx} />;
+            case SelectedTool.DrawWall:
+              return <DrawWallTool ctx={ctx} />;
+            case SelectedTool.AddSymbol:
+              return <AddSymbolTool ctx={ctx} />;
+            case SelectedTool.Background:
+              return <BackgroundTool ctx={ctx} />;
+            case SelectedTool.EntrySelect:
+              // The tool itself is rendered by CadSvg, this is only its panel.
+              return (
+                <CompanionPortal
+                  host={companionHost}
+                  companion={{
+                    Component: Hint,
+                    props: {
+                      children: (
+                        <>
+                          <b>Add Entry:</b> Select two wall vertices. Entry
+                          symbol is placed in the middle. The map is reoriented,
+                          so that the entry is on the bottom of the map.
+                        </>
+                      ),
+                    },
+                  }}
+                />
+              );
+            default:
+              return null;
+          }
+        }}
         onAddCenterline={(
           centerlines: { centerline: Line; sourceEdges: Line[] }[],
           face: Poly,
@@ -1586,13 +1869,11 @@ function LineEdit({
         onSelectEntry={(line: [Point, Point]) => {
           const op = new SetEntryOperation(line);
           onEditOperation(op);
+          fitView(); // reorienting can move the map out of view
           if (!visibleSymbolLayers.includes("Entry")) {
             setVisibleSymbolLayers([...visibleSymbolLayers, "Entry"]);
           }
           setActiveToolWrapper(SelectedTool.None);
-        }}
-        onDeletePoint={(op: DeletePointOperation) => {
-          onEditOperation(op);
         }}
         onMovePoint={(op: MovePointOperation) => {
           onEditOperation(op);
@@ -1618,34 +1899,75 @@ function LineEdit({
             );
             onEditOperation(op);
           }}
-        />
+        >
+          {mapDataManager.background && (
+            <label className="block">
+              <input
+                type="checkbox"
+                checked={showBackground}
+                onChange={(e) => {
+                  setShowBackground(e.target.checked);
+                }}
+              />
+              Background image
+            </label>
+          )}
+          <h2 className="text-xl">Tactile map scale</h2>
+          <ScalePanel
+            map={displayMap}
+            onSetScale={(mmPerUnit) => {
+              commitOperation(new SetScaleOperation(mmPerUnit));
+            }}
+          />
+          <h2 className="text-xl">Snapping</h2>
+          <div className="space-y-1">
+            <NumberField
+              label="Grid"
+              value={snapSettings.grid}
+              className="w-16"
+              onCommit={(grid) => {
+                setSnapSettings({ ...snapSettings, grid: Math.max(0, grid) });
+              }}
+            />
+            <label className="block">
+              <input
+                type="checkbox"
+                checked={snapSettings.geometry}
+                onChange={(e) => {
+                  setSnapSettings({
+                    ...snapSettings,
+                    geometry: e.target.checked,
+                  });
+                }}
+              />
+              Snap to walls
+            </label>
+            <p className="max-w-52 text-xs text-gray-600">
+              Grid 0 turns grid snapping off. Hold Alt while dragging or
+              drawing to ignore walls.
+            </p>
+          </div>
+        </LayerSelect>
         <Tools
-          onClip={() => {
-            setActiveToolWrapper(SelectedTool.Clip);
-          }}
-          onSurfaceCenterline={() => {
-            setActiveToolWrapper(SelectedTool.Centerline);
-          }}
-          onHelperline={() => {
-            setActiveToolWrapper(SelectedTool.Helperline);
-          }}
-          onSnapEnds={() => {
-            setActiveToolWrapper(SelectedTool.SnapEnds);
-          }}
-          onEntrySelect={() => {
-            setActiveToolWrapper(SelectedTool.EntrySelect);
-          }}
-          onDeletePoint={() => {
-            setActiveToolWrapper(SelectedTool.DeletePoint);
-          }}
-          onMovePoint={() => {
-            setActiveToolWrapper(SelectedTool.NodeMove);
-          }}
           activeTool={activeTool}
+          onToggleTool={setActiveToolWrapper}
+          onUndo={onUndo}
+          onRedo={onRedo}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onFitView={fitView}
           onSave={onSave}
           onPreview={onPreview}
+          showCadTools={showCadTools}
+          onToggleCadTools={() => {
+            setShowCadTools((v) => !v);
+          }}
         />
         {companion && <ToolCompanion companion={companion} />}
+        <div
+          ref={setCompanionHost}
+          className="pointer-events-auto fixed -top-px -right-px max-h-[calc(100dvh-9rem)] space-y-3 overflow-y-auto rounded-bl-3xl border border-gray-500 bg-white/80 p-5 backdrop-blur-[3px] empty:hidden"
+        />
       </div>
     </div>
   );
@@ -1686,10 +2008,102 @@ function saveSvg(map: MapDataManager, filename: string) {
   document.body.removeChild(a);
 }
 
+interface History {
+  past: MapDataManager[];
+  present: MapDataManager | undefined;
+  future: MapDataManager[];
+}
+
+const MAX_HISTORY = 200;
+
 export function App() {
   const [cadFile, setCadFile] = useState<File>();
-  const [mapDataManager, setMapDataManager] = useState<MapDataManager>();
+  const [history, setHistory] = useState<History>({
+    past: [],
+    present: undefined,
+    future: [],
+  });
+  const mapDataManager = history.present;
+  const [initialTool, setInitialTool] = useState(SelectedTool.Select);
   const [previewMode, setPreviewMode] = useState<boolean>(false);
+
+  /** Replace the map without undo history (loading a file / new map). */
+  function loadMap(map: MapDataManager) {
+    setHistory({ past: [], present: map, future: [] });
+  }
+
+  /** Apply an edit, recording the previous state for undo. */
+  const commit = useCallback(
+    (update: (map: MapDataManager) => MapDataManager) => {
+      setHistory((h) =>
+        h.present
+          ? {
+              past: [...h.past, h.present].slice(-MAX_HISTORY),
+              present: update(h.present),
+              future: [],
+            }
+          : h,
+      );
+    },
+    [],
+  );
+
+  const undo = useCallback(() => {
+    setHistory((h) =>
+      h.past.length > 0 && h.present
+        ? {
+            past: h.past.slice(0, -1),
+            present: h.past[h.past.length - 1],
+            future: [h.present, ...h.future],
+          }
+        : h,
+    );
+  }, []);
+
+  const redo = useCallback(() => {
+    setHistory((h) =>
+      h.future.length > 0 && h.present
+        ? {
+            past: [...h.past, h.present],
+            present: h.future[0],
+            future: h.future.slice(1),
+          }
+        : h,
+    );
+  }, []);
+
+  const applyOperation = useCallback(
+    (op: MapOperation) => {
+      commit((m) => m.applyOperation(op));
+    },
+    [commit],
+  );
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA"].includes(target.tagName)) {
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z") {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+          e.preventDefault();
+          redo();
+        }
+        return;
+      }
+      e.preventDefault();
+      if (e.shiftKey) {
+        redo();
+      } else {
+        undo();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => {
+      window.removeEventListener("keydown", handler);
+    };
+  }, [undo, redo]);
 
   useEffect(() => {
     if (!cadFile) {
@@ -1699,7 +2113,8 @@ export function App() {
     let isCanceled = false;
     const loadCad = async () => {
       let mapDataManager: MapDataManager;
-      if (cadFile.name.toLowerCase().endsWith(".dxf")) {
+      const isDxf = cadFile.name.toLowerCase().endsWith(".dxf");
+      if (isDxf) {
         const dxfFileContent = await readFileAsync(cadFile);
         if (isCanceled) {
           return;
@@ -1713,7 +2128,8 @@ export function App() {
       } else {
         mapDataManager = MapDataManager.loadFromJson(await cadFile.text());
       }
-      setMapDataManager(mapDataManager);
+      setInitialTool(isDxf ? SelectedTool.None : SelectedTool.Select);
+      loadMap(mapDataManager);
     };
 
     void loadCad();
@@ -1728,47 +2144,55 @@ export function App() {
       {mapDataManager && !previewMode && (
         <LineEdit
           mapDataManager={mapDataManager}
+          initialTool={initialTool}
           onAddCenterline={(
             centerlines: { centerline: Line; sourceEdges: Line[] }[],
             face: Poly,
           ) => {
-            setMapDataManager(mapDataManager.addCenterline(centerlines, face));
+            commit((m) => m.addCenterline(centerlines, face));
           }}
           onClipResult={(clipPoly: Poly) => {
-            setMapDataManager(mapDataManager.applyClip(clipPoly));
+            commit((m) => m.applyClip(clipPoly));
           }}
           onAddHelpline={(helpline: [Point, Point]) => {
-            setMapDataManager(mapDataManager.addHelpline(helpline));
+            commit((m) => m.addHelpline(helpline));
           }}
           onSnapEnds={(wallUpdate, symbolUpdate) => {
-            setMapDataManager(
-              mapDataManager.applySnapUpdate(wallUpdate, symbolUpdate),
-            );
+            commit((m) => m.applySnapUpdate(wallUpdate, symbolUpdate));
           }}
-          onEditOperation={(op) => {
-            setMapDataManager(mapDataManager.applyOperation(op));
-          }}
+          onEditOperation={applyOperation}
+          onUndo={undo}
+          onRedo={redo}
+          canUndo={history.past.length > 0}
+          canRedo={history.future.length > 0}
           onSave={() => {
             const exportData = mapDataManager.saveToJson();
             saveFile(exportData, "map.json");
           }}
           onPreview={() => {
-            setMapDataManager(
-              mapDataManager.applyOperation(new SymbolReplaceOperation()),
-            );
+            commit((m) => m.applyOperation(new SymbolReplaceOperation()));
             setPreviewMode((prev) => !prev);
           }}
         />
       )}
       {mapDataManager && previewMode && (
         <div>
-          <Button
-            onClick={() => {
-              saveSvg(mapDataManager, "map.svg");
-            }}
-          >
-            Save SVG
-          </Button>
+          <div className="space-x-px">
+            <Button
+              onClick={() => {
+                setPreviewMode(false);
+              }}
+            >
+              Back to editor
+            </Button>
+            <Button
+              onClick={() => {
+                saveSvg(mapDataManager, "map.svg");
+              }}
+            >
+              Save SVG
+            </Button>
+          </div>
           <FinalSvg mapDataManager={mapDataManager} />
         </div>
       )}
@@ -1777,6 +2201,10 @@ export function App() {
           <OpenCad
             onFileSelected={(f: File) => {
               setCadFile(f);
+            }}
+            onNewEmpty={() => {
+              setInitialTool(SelectedTool.Select);
+              loadMap(MapDataManager.empty());
             }}
           />
         )}

@@ -1,0 +1,12 @@
+{
+  "extends": "@parcel/config-default",
+  "transformers": {
+    "url:*.mjs": ["@parcel/transformer-raw"]
+  },
+  "packagers": {
+    "*.mjs": "@parcel/packager-raw"
+  },
+  "optimizers": {
+    "*.mjs": []
+  }
+}

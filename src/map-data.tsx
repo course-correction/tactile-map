@@ -94,9 +94,85 @@ export interface CadJson {
   block_defs: Map<string, CadJsonBlockDef>;
 }
 
-interface WallLayer {
+export interface WallLayer {
   layerName: string;
   segments: PolyWithId[];
+}
+
+/**
+ * Default scale: millimetres on the final tactile map per map unit (map units
+ * are metres). Each map stores its own value in MapDataManager.mmPerUnit.
+ */
+export const DEFAULT_MM_PER_UNIT = 19.0;
+
+export const WALL_THICKNESS_MM = 1.5;
+/** Extra space around entry symbols in the final map, in mm. */
+const ENTRY_MARGIN_MM = 6.0;
+
+/** How far native symbols are pushed away from their anchor (the wall) in the final map. */
+export const SYMBOL_OFFSET_MM = new Map<string, number>([
+  ["WC", 3.0 + WALL_THICKNESS_MM / 2],
+  ["Urinal", 3.0 + WALL_THICKNESS_MM / 2],
+  ["Sink", -0.1],
+  ["Entry", -2.5],
+]);
+
+/** Symbol layer names that NativeSymbolLayer can render. */
+export const NATIVE_SYMBOL_TYPES = ["WC", "Urinal", "Sink", "Entry"] as const;
+
+/**
+ * Raster/vector image displayed behind the map while editing (never exported).
+ * Position and size are in map units (metres).
+ */
+export interface BackgroundLayer {
+  name: string;
+  href: string; // data URL
+  pixelWidth: number;
+  pixelHeight: number;
+  /** Paper width in metres, if known (PDF). Allows setting a drawing scale like 1:100. */
+  paperWidthM?: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation?: number;
+  opacity: number;
+}
+
+/** SVG transform that applies the rotation of the background. */
+export function backgroundTransform(bg: BackgroundLayer): string {
+  return `rotate(${(bg.rotation ?? 0).toString()} ${bg.x.toString()} ${bg.y.toString()})`;
+}
+
+export function backgroundCorners(bg: BackgroundLayer): Point[] {
+  const origin = { x: bg.x, y: bg.y };
+  return [
+    origin,
+    { x: bg.x + bg.width, y: bg.y },
+    { x: bg.x + bg.width, y: bg.y + bg.height },
+    { x: bg.x, y: bg.y + bg.height },
+  ].map((corner) => rotatePointAround(corner, origin, bg.rotation ?? 0));
+}
+
+export function cloneWallLayers(walls: WallLayer[]): WallLayer[] {
+  return walls.map((layer) => ({
+    layerName: layer.layerName,
+    segments: layer.segments.map((segment) => ({
+      id: segment.id,
+      closed: segment.closed,
+      points: segment.points.map((p) => ({ x: p.x, y: p.y })),
+    })),
+  }));
+}
+
+function rotatePointAround(p: Point, center: Point, degrees: number): Point {
+  const rad = (degrees * Math.PI) / 180;
+  const dx = p.x - center.x;
+  const dy = p.y - center.y;
+  return {
+    x: center.x + dx * Math.cos(rad) - dy * Math.sin(rad),
+    y: center.y + dx * Math.sin(rad) + dy * Math.cos(rad),
+  };
 }
 
 export abstract class SymbolLayer {
@@ -122,6 +198,13 @@ export abstract class SymbolLayer {
   abstract shiftPositions(shiftDeltas: Point[]): SymbolLayer;
 
   abstract transformPoints(transform: number[][]): SymbolLayer;
+
+  /** Outline of every instance in map coordinates (for hit testing / selection). */
+  abstract getFootprints(unitMmFactor: number, offsetMm?: number): Point[][];
+  /** Returns a copy with instance `idx` moved to `pos` and rotated to `rotation` (degrees). */
+  abstract setInstance(idx: number, pos: Point, rotation: number): SymbolLayer;
+  /** Returns a copy without instance `idx`, or null if the layer would be empty. */
+  abstract removeInstance(idx: number): SymbolLayer | null;
 }
 
 export class NativeSymbolLayer extends SymbolLayer {
@@ -419,6 +502,77 @@ export class NativeSymbolLayer extends SymbolLayer {
       this.snapBox,
     );
   }
+
+  addInstance(pos: Point, rotation: number): NativeSymbolLayer {
+    return new NativeSymbolLayer(
+      this.getLayerName(),
+      [...this.locations, [pos, rotation]],
+      this.snapBox,
+    );
+  }
+
+  setInstance(idx: number, pos: Point, rotation: number): SymbolLayer {
+    return new NativeSymbolLayer(
+      this.getLayerName(),
+      this.locations.map((loc, i) => (i === idx ? [pos, rotation] : loc)),
+      this.snapBox,
+    );
+  }
+
+  removeInstance(idx: number): SymbolLayer | null {
+    const locations = this.locations.filter((_, i) => i !== idx);
+    if (locations.length === 0) {
+      return null;
+    }
+    return new NativeSymbolLayer(this.getLayerName(), locations, this.snapBox);
+  }
+
+  getFootprints(unitMmFactor: number, offsetMm = 0): Point[][] {
+    return NativeSymbolLayer.footprintFor(
+      this.getLayerName(),
+      unitMmFactor,
+      offsetMm,
+      this.locations,
+    );
+  }
+
+  /** Outline of a native symbol of the given type at the given anchor positions. */
+  static footprintFor(
+    layerName: string,
+    unitMmFactor: number,
+    offsetMm: number,
+    locations: [Point, number][],
+  ): Point[][] {
+    const [w, h] = NativeSymbolLayer.unitSize(layerName);
+    const width = w / unitMmFactor;
+    const height = h / unitMmFactor;
+    const off = offsetMm / unitMmFactor;
+    return locations.map(([pos, rotation]) => {
+      const corners = [
+        { x: pos.x - width / 2, y: pos.y + off },
+        { x: pos.x + width / 2, y: pos.y + off },
+        { x: pos.x + width / 2, y: pos.y + off + height },
+        { x: pos.x - width / 2, y: pos.y + off + height },
+      ];
+      return corners.map((c) => rotatePointAround(c, pos, rotation + 180));
+    });
+  }
+
+  /** Size of the native symbol in mm on the final map. */
+  static unitSize(layerName: string): [number, number] {
+    switch (layerName) {
+      case "WC":
+        return [symbols.Wc.width, symbols.Wc.height];
+      case "Urinal":
+        return [symbols.Urinal.width, symbols.Urinal.height];
+      case "Sink":
+        return [symbols.Sink.width, symbols.Sink.height];
+      case "Entry":
+        return [symbols.P0537X30.width, symbols.P0537X30.height];
+      default:
+        throw new Error(`Unsupported native symbol layer: ${layerName}`);
+    }
+  }
 }
 
 export function transformPoint(p: Point, matrix: number[][]): Point {
@@ -659,6 +813,61 @@ export class CadSymbolLayer extends SymbolLayer {
     );
   }
 
+  setInstance(idx: number, pos: Point, rotation: number): SymbolLayer {
+    const locations = this.locations.map((loc, i): [Point, number, number[][]] => {
+      if (i !== idx) {
+        return loc;
+      }
+      const [oldPos, oldRotation, matrix] = loc;
+      const rad = ((rotation - oldRotation) * Math.PI) / 180;
+      const toOrigin = [
+        [1, 0, -oldPos.x],
+        [0, 1, -oldPos.y],
+        [0, 0, 1],
+      ];
+      const rotate = [
+        [Math.cos(rad), -Math.sin(rad), 0],
+        [Math.sin(rad), Math.cos(rad), 0],
+        [0, 0, 1],
+      ];
+      const toTarget = [
+        [1, 0, pos.x],
+        [0, 1, pos.y],
+        [0, 0, 1],
+      ];
+      const newMatrix = matrixMultiply(
+        toTarget,
+        matrixMultiply(rotate, matrixMultiply(toOrigin, matrix)),
+      );
+      return [pos, getRotationDegrees(newMatrix), newMatrix];
+    });
+    return new CadSymbolLayer(
+      this.getLayerName(),
+      this.cadBlockDef,
+      locations,
+      this.box,
+    );
+  }
+
+  removeInstance(idx: number): SymbolLayer | null {
+    const locations = this.locations.filter((_, i) => i !== idx);
+    if (locations.length === 0) {
+      return null;
+    }
+    return new CadSymbolLayer(
+      this.getLayerName(),
+      this.cadBlockDef,
+      locations,
+      this.box,
+    );
+  }
+
+  getFootprints(): Point[][] {
+    return this.locations.map(([, , matrix]) =>
+      this.box.map((corner) => transformPoint(corner, matrix)),
+    );
+  }
+
   private static renderCadPoint(
     part: CadJsonRenderingPartPoint,
   ): [JSX.Element, number, number, number, number] {
@@ -872,11 +1081,21 @@ export class CadSymbolLayer extends SymbolLayer {
   }
 }
 
+export interface MapOperationResult {
+  sourceWalls: WallLayer[];
+  symbolsCad: SymbolLayer[];
+  /** Omit (undefined) to keep the current background. */
+  background?: BackgroundLayer | null;
+  /** Omit (undefined) to keep the current scale. */
+  mmPerUnit?: number;
+}
+
 export abstract class MapOperation {
   abstract do(
     sourceWalls: WallLayer[],
     symbolsCad: SymbolLayer[],
-  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] };
+    background: BackgroundLayer | null,
+  ): MapOperationResult;
   undo() {
     // Maybe we can just store the diff from the do operation and apply it here
     // TODO: Check where shallow copies need to be replaced
@@ -1323,7 +1542,8 @@ export class SetEntryOperation extends MapOperation {
   do(
     sourceWalls: WallLayer[],
     symbolsCad: SymbolLayer[],
-  ): { sourceWalls: WallLayer[]; symbolsCad: SymbolLayer[] } {
+    background: BackgroundLayer | null,
+  ): MapOperationResult {
     // transform all points, so that entry line is at bottom
     const entryStart = this.entryLine[0];
     const entryEnd = this.entryLine[1];
@@ -1361,7 +1581,10 @@ export class SetEntryOperation extends MapOperation {
       for (const segment of wallLayer.segments) {
         for (const point of segment.points) {
           const transformed = transformPoint(point, transofrmationMatrix);
-          if (transformed.y <= 0) {
+          if (Math.abs(transformed.y) < 1e-6) {
+            continue; // on the entry line itself, says nothing about the side
+          }
+          if (transformed.y < 0) {
             aboveCount += 1;
           } else {
             belowCount += 1;
@@ -1451,7 +1674,20 @@ export class SetEntryOperation extends MapOperation {
 
     newSymbolsCad.push(entrySymbolLayer);
 
-    return { sourceWalls: newSourceWalls, symbolsCad: newSymbolsCad };
+    const newBackground = background && {
+      ...background,
+      ...transformPoint(background, transofrmationMatrix),
+      rotation:
+        ((background.rotation ?? 0) +
+          getRotationDegrees(transofrmationMatrix)) %
+        360,
+    };
+
+    return {
+      sourceWalls: newSourceWalls,
+      symbolsCad: newSymbolsCad,
+      background: newBackground,
+    };
   }
 }
 
@@ -1461,10 +1697,81 @@ export class SetEntryOperation extends MapOperation {
 export class MapDataManager {
   sourceWalls: WallLayer[];
   symbols: SymbolLayer[];
+  background: BackgroundLayer | null;
+  /** Scale of the final tactile map: millimetres per map unit (metre). */
+  mmPerUnit: number;
 
-  constructor(sourceWalls: WallLayer[], symbolsCad: SymbolLayer[]) {
+  constructor(
+    sourceWalls: WallLayer[],
+    symbolsCad: SymbolLayer[],
+    background: BackgroundLayer | null = null,
+    mmPerUnit: number = DEFAULT_MM_PER_UNIT,
+  ) {
     this.sourceWalls = sourceWalls;
     this.symbols = symbolsCad;
+    this.background = background;
+    this.mmPerUnit = mmPerUnit;
+  }
+
+  /**
+   * Area and physical size of the final tactile map (as exported by FinalSvg).
+   * Null when there are no walls yet.
+   */
+  finalLayout(): {
+    viewBox: [number, number, number, number];
+    widthMm: number;
+    heightMm: number;
+    wallThicknessUnits: number;
+  } | null {
+    const unitMm = this.mmPerUnit;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const wallLayer of this.sourceWalls) {
+      for (const segment of wallLayer.segments) {
+        for (const point of segment.points) {
+          minX = Math.min(minX, point.x);
+          minY = Math.min(minY, point.y);
+          maxX = Math.max(maxX, point.x);
+          maxY = Math.max(maxY, point.y);
+        }
+      }
+    }
+    const entryMargin = ENTRY_MARGIN_MM / unitMm;
+    for (const symbolLayer of this.symbols.filter(
+      (layer) => layer.getLayerName() == "Entry",
+    )) {
+      for (const { pos: point } of symbolLayer.getPositions()) {
+        minX = Math.min(minX, point.x - entryMargin);
+        minY = Math.min(minY, point.y - entryMargin);
+        maxX = Math.max(maxX, point.x + entryMargin);
+        maxY = Math.max(maxY, point.y + entryMargin);
+      }
+    }
+    if (!isFinite(minX)) {
+      return null;
+    }
+
+    // add wall thickness to viewbox
+    const wallThicknessUnits = WALL_THICKNESS_MM / unitMm;
+    const extra = wallThicknessUnits / 2;
+    const viewBox: [number, number, number, number] = [
+      minX - extra,
+      minY - extra,
+      maxX - minX + extra * 2,
+      maxY - minY + extra * 2,
+    ];
+    return {
+      viewBox,
+      widthMm: viewBox[2] * unitMm,
+      heightMm: viewBox[3] * unitMm,
+      wallThicknessUnits,
+    };
+  }
+
+  static empty(): MapDataManager {
+    return new MapDataManager([], []);
   }
 
   saveToJson(): string {
@@ -1743,8 +2050,19 @@ export class MapDataManager {
   }
 
   applyOperation(mapOperation: MapOperation): MapDataManager {
-    const res = mapOperation.do(this.sourceWalls, this.symbols);
-    return new MapDataManager(res.sourceWalls, res.symbolsCad);
+    // Some operations mutate the walls they get. Hand them a copy, so that
+    // previous MapDataManager instances (undo history) stay untouched.
+    const res = mapOperation.do(
+      cloneWallLayers(this.sourceWalls),
+      [...this.symbols],
+      this.background,
+    );
+    return new MapDataManager(
+      res.sourceWalls,
+      res.symbolsCad,
+      res.background === undefined ? this.background : res.background,
+      res.mmPerUnit ?? this.mmPerUnit,
+    );
   }
 
   applyClip(clipPoly: Poly): MapDataManager {
