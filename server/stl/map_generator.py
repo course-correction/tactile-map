@@ -1,8 +1,15 @@
 import cadquery as cq
 import cadquery_png_plugin.plugin
 import math
+from pathlib import Path
 
-UNIT_MM_FACTOR = 19.0
+# Paths relative to this file, so the script can be run from any directory.
+SYMBOLS_DIR = (Path(__file__).parent.parent.parent / "src" / "symbols").as_posix()
+
+# Millimetres per map unit (metre). Set per map from its "mmPerUnit" field;
+# 19 for maps saved before the editor had a scale setting.
+DEFAULT_UNIT_MM_FACTOR = 19.0
+UNIT_MM_FACTOR = DEFAULT_UNIT_MM_FACTOR
 
 WALL_WIDTH = 1.5
 WALL_HEIGHT = 1.5
@@ -25,7 +32,7 @@ FONT_SIZE_LEGEND = 13.0
 FONT_THICKNESS = 1.2
 FONT_CHAMFER_LEGEND = 1.2
 CONTENT_BOX_PADDING = 10.0
-FONT = "AVHersheySimplexLight.ttf"
+FONT = (Path(__file__).parent / "AVHersheySimplexLight.ttf").as_posix()
 FONT_STYLE = "regular"
 
 def _units_to_mm(unit: float) -> float:
@@ -67,12 +74,70 @@ def _segment_json_convert(segment):
         return []
     return points_mm
 
+# Symbols placed in the editor (layers "WC", "Urinal", "Sink", "Entry") are
+# anchored on the wall, as rendered by NativeSymbolLayer in src/map-data.tsx.
+# The 3D symbols below are placed by the centre of the original CAD block
+# instead. For each type: the editor's mm offset from the wall (SYMBOL_OFFSET_MM
+# in map-data.tsx) and its symbol height (src/symbols/*.svg), plus the DXF
+# used for the 3D symbol.
+_NATIVE_SYMBOLS = {
+    "WC": (3.75, 12.750223, "wc.dxf"),
+    "Urinal": (3.75, 7.3749997, "urinal.dxf"),
+    "Sink": (-0.1, 10.25, "sink2_base.dxf"),
+    "Entry": (-2.5, 8.495471, "P05_37x30.dxf"),
+}
+# Old CAD block layer names and the editor layer names they correspond to.
+_CAD_LAYER_NAMES = {"WC1_45_65": "WC", "URI_35-5_40": "Urinal", "WB1_50_45": "Sink"}
+
+
+def _native_to_cad_shift(layer_name):
+    """Offset (in the symbol's unrotated frame, mm) from the editor's wall
+    anchor to the position the 3D symbol code below expects."""
+    offset_mm, height_mm, dxf = _NATIVE_SYMBOLS[layer_name]
+    bb = cq.importers.importDXF(f"{SYMBOLS_DIR}/{dxf}").combine().objects[0].BoundingBox()  # type: ignore
+    # centre of the editor's symbol, relative to its anchor, at rotation 0
+    native = (0.0, -offset_mm - height_mm / 2)
+    # centre of the 3D symbol relative to the position it is given, rotation 0
+    if layer_name == "Sink":
+        placed = (bb.xmin / 2 + SYMBOL_OFFSET["Sink"], bb.ymin / 2)
+    else:
+        placed = (
+            (bb.xmin + bb.xmax) / 2 - bb.xlen / 2,
+            (bb.ymin + bb.ymax) / 2 - bb.ylen / 2 - SYMBOL_OFFSET[layer_name],
+        )
+    return (native[0] - placed[0], native[1] - placed[1])
+
+
+def _symbol_locations(data, layer_name):
+    """Positions (x mm, y mm, rotation) of all symbols of one type, in the
+    convention of the 3D symbol code. Reads both editor and old CAD layers."""
+    result = []
+    for layer in data["symbols"]:
+        name = layer["layerName"]
+        if name == layer_name:
+            # placed in the editor: convert from the wall anchor
+            dx, dy = _native_to_cad_shift(name)
+            for x, y, rotation in _location_json_convert(layer["locations"]):
+                rad = math.radians(rotation)
+                result.append((
+                    x + dx * math.cos(rad) - dy * math.sin(rad),
+                    y + dx * math.sin(rad) + dy * math.cos(rad),
+                    rotation,
+                ))
+        elif _CAD_LAYER_NAMES.get(name) == layer_name:
+            # from a DXF import, used as before
+            result += _location_json_convert(layer["locations"])
+    return result
+
+
 def _location_json_convert(locations):
     point_rotation = list(map(lambda p: (_units_to_mm(p[0]["x"]), _units_to_mm(p[0]["y"]), p[1]), locations))
     return point_rotation
 
 
 def _json_wall_cq(points, closed):
+    if closed and len(points) > 2:
+        points = points + [points[0]]  # wall from the last point back to the first
     segments = list(zip(points, points[1:]))
     # for each segment draw polyline with wall width by calculating angle and wall width
     wall = cq.Workplane("XY")
@@ -104,21 +169,21 @@ def generate_legend(has_steps: bool, has_urinal: bool) -> cq.Assembly:
     legend_entries_parts = []
     legend_entries_parts.append(
         _create_legend_entry(
-            "../../src/symbols/P05_37x30.dxf", "position", rotate=False
+            f"{SYMBOLS_DIR}/P05_37x30.dxf", "position", rotate=False
         )
     )
     if has_steps:
         legend_entries_parts.append(_create_legend_entry_steps())
 
     legend_entries_parts.append(
-        _create_legend_entry("../../src/symbols/wc.dxf", "toilet", rotate=True)
+        _create_legend_entry(f"{SYMBOLS_DIR}/wc.dxf", "toilet", rotate=True)
     )
     if has_urinal:
         legend_entries_parts.append(
-            _create_legend_entry("../../src/symbols/urinal.dxf", "urinal", rotate=False)
+            _create_legend_entry(f"{SYMBOLS_DIR}/urinal.dxf", "urinal", rotate=False)
         )
     legend_entries_parts.append(
-        _create_legend_entry("../../src/symbols/sink.dxf", "sink", rotate=False)
+        _create_legend_entry(f"{SYMBOLS_DIR}/sink.dxf", "sink", rotate=False)
     )
 
     max_text_width = 0.0
@@ -207,6 +272,8 @@ def generate_legend(has_steps: bool, has_urinal: bool) -> cq.Assembly:
 
 
 def generate_map(data) -> tuple[cq.Assembly, bool, bool]:  # map, has_steps, has_urinal
+    global UNIT_MM_FACTOR
+    UNIT_MM_FACTOR = data.get("mmPerUnit", DEFAULT_UNIT_MM_FACTOR)
     a = cq.Assembly()
     tactile_map = cq.Workplane("XY")
 
@@ -244,45 +311,25 @@ def generate_map(data) -> tuple[cq.Assembly, bool, bool]:  # map, has_steps, has
                 .translate((left_x + i * step_width, top_y, 0))
             )
 
-    wc_locations = []
-    for layer in data["symbols"]:
-        if layer["layerName"] == "WC1_45_65":
-            wc_locations = layer["locations"]
-
-    wc_locations = _location_json_convert(wc_locations)
-    wc_icon_dims = cq.importers.importDXF("../../src/symbols/wc.dxf").combine().objects[0].BoundingBox()  # type: ignore
+    wc_locations = _symbol_locations(data, "WC")
+    wc_icon_dims = cq.importers.importDXF(f"{SYMBOLS_DIR}/wc.dxf").combine().objects[0].BoundingBox()  # type: ignore
 
     wc_symbols_add = _create_wc_symbol(wc_locations, wc_icon_dims)
-    wb_locations = []
-    for layer in data["symbols"]:
-        if layer["layerName"] == "WB1_50_45":
-            wb_locations = layer["locations"]
-
-    wb_locations = _location_json_convert(wb_locations)
-    orig_sink_dims = cq.importers.importDXF("../../src/symbols/sink.dxf").combine().objects[0].BoundingBox()  # type: ignore
-    wb_base_dims = cq.importers.importDXF("../../src/symbols/sink2_base.dxf").combine().objects[0].BoundingBox()  # type: ignore
-    wb_cut_dims = cq.importers.importDXF("../../src/symbols/sink2_cut.dxf").combine().objects[0].BoundingBox()  # type: ignore
+    wb_locations = _symbol_locations(data, "Sink")
+    orig_sink_dims = cq.importers.importDXF(f"{SYMBOLS_DIR}/sink.dxf").combine().objects[0].BoundingBox()  # type: ignore
+    wb_base_dims = cq.importers.importDXF(f"{SYMBOLS_DIR}/sink2_base.dxf").combine().objects[0].BoundingBox()  # type: ignore
+    wb_cut_dims = cq.importers.importDXF(f"{SYMBOLS_DIR}/sink2_cut.dxf").combine().objects[0].BoundingBox()  # type: ignore
 
     wb_symbols = _create_wb_symbols(wb_locations, wb_base_dims, wb_cut_dims, walls)
 
-    uri_locations = []
-    has_urinal = False
-    for layer in data["symbols"]:
-        if layer["layerName"] == "URI_35-5_40":
-            has_urinal = True
-            uri_locations = layer["locations"]
-    uri_locations = _location_json_convert(uri_locations)
-    uri_icon_dims = cq.importers.importDXF("../../src/symbols/urinal.dxf").combine().objects[0].BoundingBox()  # type: ignore
+    uri_locations = _symbol_locations(data, "Urinal")
+    has_urinal = len(uri_locations) > 0
+    uri_icon_dims = cq.importers.importDXF(f"{SYMBOLS_DIR}/urinal.dxf").combine().objects[0].BoundingBox()  # type: ignore
 
     uri_symbols_add = _create_uri_symbols(uri_locations, uri_icon_dims)
 
-    entry_locations = []
-    for layer in data["symbols"]:
-        if layer["layerName"] == "Entry":
-            entry_locations = layer["locations"]
-
-    entry_locations = _location_json_convert(entry_locations)
-    entry_icon_dims = cq.importers.importDXF("../../src/symbols/P05_37x30.dxf").combine().objects[0].BoundingBox()  # type: ignore
+    entry_locations = _symbol_locations(data, "Entry")
+    entry_icon_dims = cq.importers.importDXF(f"{SYMBOLS_DIR}/P05_37x30.dxf").combine().objects[0].BoundingBox()  # type: ignore
 
     entry_symbols_add = _create_entry_symbols(entry_locations, entry_icon_dims)
 
@@ -296,7 +343,10 @@ def generate_map(data) -> tuple[cq.Assembly, bool, bool]:  # map, has_steps, has
     tactile_map = tactile_map.combine()
     tactile_map = tactile_map.mirror("XZ")
     tactile_map_box = tactile_map.objects[0].BoundingBox()  # type: ignore
-    tactile_map = tactile_map.translate((-tactile_map_box.xmin, 0, 0))
+    # top left corner to the origin (maps without an entry are not normalized)
+    tactile_map = tactile_map.translate(
+        (-tactile_map_box.xmin, -tactile_map_box.ymax, 0)
+    )
 
     content = cq.Workplane("XY")
     content = content.add(tactile_map)
@@ -346,7 +396,7 @@ def _create_wc_symbol(locations, wc_icon_dims) -> cq.Workplane:
     wc_symbols = cq.Workplane("XY")
     for loc in locations:
         x, y, rotation = loc
-        wc_icon = cq.importers.importDXF("../../src/symbols/wc.dxf").extrude(SYMBOL_HIGHT)
+        wc_icon = cq.importers.importDXF(f"{SYMBOLS_DIR}/wc.dxf").extrude(SYMBOL_HIGHT)
         wc_icon = wc_icon.translate((-wc_icon_dims.xlen / 2, -wc_icon_dims.ylen / 2, 0))
         wc_icon = wc_icon.translate((0, -SYMBOL_OFFSET["WC"], 0))
         wc_icon = wc_icon.rotate((0, 0, 0), (0, 0, 1), rotation)
@@ -363,6 +413,46 @@ def _remove_walls(face, walls: cq.Workplane):
     face_cut = cq.Shape.cut(face, cut_walls.val())
     return face_cut.faces(cq.selectors.AreaNthSelector(-1))
 
+# Neighbouring sinks closer than this (along the wall, in mm) are merged into
+# one. Sinks snapped next to each other in the editor are 15 mm apart, a bit
+# less than the sink's own width.
+SINK_MERGE_DISTANCE = 17.0
+
+
+def _sink_cut_bridges(locations, wb_cut: cq.Sketch) -> list[cq.Sketch]:
+    """Extra cut-outs that join the hollow interiors of neighbouring sinks.
+
+    The interior cut-out of one sink is narrower than the editor's sink
+    spacing, so without these a thin ridge stays between neighbours."""
+    # the rectangular part of the cut-out, in the sink's own frame
+    cut_box = max(wb_cut._faces.Faces(), key=lambda f: f.BoundingBox().xlen).BoundingBox()  # type: ignore
+    bridges = []
+    for i, (xa, ya, ra) in enumerate(locations):
+        rad = math.radians(ra)
+        for xb, yb, rb in locations[i + 1:]:
+            if abs((ra - rb + 180) % 360 - 180) > 1:
+                continue  # not facing the same way
+            # position of b in a's frame: x along the wall, y away from it
+            dx = (xb - xa) * math.cos(rad) + (yb - ya) * math.sin(rad)
+            dy = -(xb - xa) * math.sin(rad) + (yb - ya) * math.cos(rad)
+            if abs(dy) > 0.5 or not 0 < abs(dx) < SINK_MERGE_DISTANCE:
+                continue  # not next to each other in the same row
+            # from a's cut-out edge to b's opposite cut-out edge, slightly overlapping
+            if dx > 0:
+                x0, x1 = cut_box.xmax - 0.1, dx + cut_box.xmin + 0.1
+            else:
+                x0, x1 = dx + cut_box.xmax - 0.1, cut_box.xmin + 0.1
+            if x1 <= x0:
+                continue  # cut-outs already overlap
+            bridge = (
+                cq.Sketch()
+                .push([((x0 + x1) / 2, (cut_box.ymin + cut_box.ymax) / 2 + dy / 2)])
+                .rect(x1 - x0, cut_box.ylen)
+            )
+            bridges.append(bridge.moved(cq.Location(xa, ya, 0, 0, 0, ra)))
+    return bridges
+
+
 def _create_wb_symbols(locations, wb_base_dims, wb_cut_dims, walls) -> cq.Workplane:
     locations_m = list(map(lambda loc: cq.Location(
         loc[0],
@@ -372,7 +462,7 @@ def _create_wb_symbols(locations, wb_base_dims, wb_cut_dims, walls) -> cq.Workpl
         0,
         loc[2]), locations))
 
-    wb_base = cq.Sketch().importDXF("../../src/symbols/sink2_base.dxf").moved(- (wb_base_dims.xlen  + wb_base_dims.xmin)  / 2 + SYMBOL_OFFSET["Sink"], - (wb_base_dims.ylen  + wb_base_dims.ymin)  / 2, 0)
+    wb_base = cq.Sketch().importDXF(f"{SYMBOLS_DIR}/sink2_base.dxf").moved(- (wb_base_dims.xlen  + wb_base_dims.xmin)  / 2 + SYMBOL_OFFSET["Sink"], - (wb_base_dims.ylen  + wb_base_dims.ymin)  / 2, 0)
 
     wb_fuse = cq.Sketch()
     for loc in locations_m:
@@ -383,17 +473,19 @@ def _create_wb_symbols(locations, wb_base_dims, wb_cut_dims, walls) -> cq.Workpl
     wb_base = wb_base_wp.faces("<Z").each(lambda f: _remove_walls(f, walls), combine=False)
     wb_base = cq.Workplane("XY").add(wb_base.wires())
 
-    wb_cut = cq.Sketch().importDXF("../../src/symbols/sink2_cut.dxf").moved(- (wb_cut_dims.xlen + wb_cut_dims.xmin)  / 2 -0.3 + SYMBOL_OFFSET["Sink"], - (wb_cut_dims.ylen  + wb_cut_dims.ymin)  / 2, 0)
+    wb_cut = cq.Sketch().importDXF(f"{SYMBOLS_DIR}/sink2_cut.dxf").moved(- (wb_cut_dims.xlen + wb_cut_dims.xmin)  / 2 -0.3 + SYMBOL_OFFSET["Sink"], - (wb_cut_dims.ylen  + wb_cut_dims.ymin)  / 2, 0)
     wb_cut_fuse = cq.Sketch()
     for loc in locations_m:
         wb_cut_fuse = wb_cut_fuse.face(wb_cut.moved(loc))
+    for bridge in _sink_cut_bridges(locations, wb_cut):
+        wb_cut_fuse = wb_cut_fuse.face(bridge)
     wb_cut = cq.Workplane("XY").placeSketch(wb_cut_fuse).extrude(SYMBOL_HIGHT)
 
     wb_base = wb_base.toPending().extrude(SYMBOL_HIGHT).cut(wb_cut)
 
     wb_add = (
         cq.Sketch()
-        .importDXF("../../src/symbols/sink2_add.dxf")
+        .importDXF(f"{SYMBOLS_DIR}/sink2_add.dxf")
         .moved(
             -(wb_base_dims.xlen + wb_base_dims.xmin) / 2 + SYMBOL_OFFSET["Sink"],
             -(wb_base_dims.ylen + wb_base_dims.ymin) / 2,
@@ -415,7 +507,7 @@ def _create_uri_symbols(locations, uri_icon_dims) -> cq.Workplane:
     for loc in locations:
         # from dxf
         x, y, rotation = loc
-        uri_icon = cq.importers.importDXF("../../src/symbols/urinal.dxf").extrude(SYMBOL_HIGHT)
+        uri_icon = cq.importers.importDXF(f"{SYMBOLS_DIR}/urinal.dxf").extrude(SYMBOL_HIGHT)
         uri_icon = uri_icon.translate((-uri_icon_dims.xlen / 2, -uri_icon_dims.ylen / 2, 0))
         uri_icon = uri_icon.translate((0, -SYMBOL_OFFSET["Urinal"], 0))
         uri_icon = uri_icon.rotate((0, 0, 0), (0, 0, 1), rotation)
@@ -427,7 +519,7 @@ def _create_entry_symbols(locations, entry_icon_dims) -> cq.Workplane:
     entry_symbols = cq.Workplane("XY")
     for loc in locations:
         x, y, rotation = loc
-        entry_icon = cq.importers.importDXF("../../src/symbols/P05_37x30.dxf").extrude(SYMBOL_HIGHT)
+        entry_icon = cq.importers.importDXF(f"{SYMBOLS_DIR}/P05_37x30.dxf").extrude(SYMBOL_HIGHT)
         entry_icon = entry_icon.translate((-entry_icon_dims.xlen / 2, -entry_icon_dims.ylen / 2, 0))
         entry_icon = entry_icon.translate((0, -SYMBOL_OFFSET["Entry"], 0))
         entry_icon = entry_icon.rotate((0, 0, 0), (0, 0, 1), rotation)

@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 import cadquery as cq
 from map_generator import generate_map, generate_legend
@@ -79,6 +80,10 @@ ROOM_LIST = [
 
 filter = "00EG_oben_rechts_herren_b"
 
+if len(sys.argv) > 1:
+    ROOM_LIST = [(Path(arg).stem, Path(arg).resolve()) for arg in sys.argv[1:]]
+    filter = None
+
 print(f"Total rooms to generate: {len(ROOM_LIST)}")
 legend_type_count = {
     (False, False): 0,
@@ -89,7 +94,8 @@ legend_type_count = {
 for room_name, room_file in tqdm(ROOM_LIST):
     if filter and filter not in room_name:
         continue
-    with open(Path(__file__).parent.parent.parent / "out_json" / room_file, "r") as f:
+    room_path = Path(__file__).parent.parent.parent / "out_json" / room_file
+    with open(room_path, "r") as f:
         room_data = json.load(f)
 
     assembly, has_steps, has_urinal = generate_map(room_data)
