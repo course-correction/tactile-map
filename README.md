@@ -66,6 +66,17 @@ npm run start # or npm run build
 
 The static web files for hosting are put in `dist/`.
 
+# STL export
+
+Converts maps saved in the editor (`SaveJson`) to 3D-printable STL files with a PNG preview:
+
+```
+cd server
+uv run python stl/main.py file_a.json file_b.json ...
+```
+
+Output goes to `stl/output/`: one `<name>.stl` / `<name>.png` per map, plus the legend plates.
+
 ## “I do not know the JavaScript ecosystem”
 
 No worries.

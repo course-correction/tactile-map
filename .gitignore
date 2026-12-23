@@ -9,3 +9,5 @@ __pycache__/
 server.egg-info/
 
 .devcontainer/
+
+server/stl/output/
