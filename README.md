@@ -72,7 +72,7 @@ Converts maps saved in the editor (`SaveJson`) to 3D-printable STL files with a 
 
 ```
 cd server
-uv run python stl/main.py file_a.json file_b.json ...
+uv run stl/main.py --delta-minus 20 --delta-plus 30 --step 10 ../in/*.json
 ```
 
 Output goes to `stl/output/`: one `<name>.stl` / `<name>.png` per map, plus the legend plates.

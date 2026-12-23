@@ -11,6 +11,7 @@ import {
   MapOperationResult,
   NativeSymbolLayer,
   SymbolLayer,
+  transformPoint,
   WallLayer,
 } from "./map-data";
 
@@ -27,9 +28,7 @@ function mapSegments(
 ): WallLayer[] {
   return walls.map((layer) => ({
     layerName: layer.layerName,
-    segments: layer.segments
-      .map(fn)
-      .filter((segment) => segment !== null),
+    segments: layer.segments.map(fn).filter((segment) => segment !== null),
   }));
 }
 
@@ -305,6 +304,53 @@ export class SetScaleOperation extends MapOperation {
   }
 
   do(walls: WallLayer[], symbols: SymbolLayer[]): MapOperationResult {
-    return { sourceWalls: walls, symbolsCad: symbols, mmPerUnit: this.mmPerUnit };
+    return {
+      sourceWalls: walls,
+      symbolsCad: symbols,
+      mmPerUnit: this.mmPerUnit,
+    };
+  }
+}
+
+/**
+ * Scales everything drawn (walls, symbol positions) and the background by
+ * `factor` around `origin`, so that the drawing stays aligned with the
+ * background. Used by scale calibration to fix a wrongly scaled map.
+ * Symbol sizes are physical (mm) and therefore unaffected.
+ */
+export class ScaleMapOperation extends MapOperation {
+  constructor(
+    private origin: Point,
+    private factor: number,
+  ) {
+    super();
+  }
+
+  do(
+    walls: WallLayer[],
+    symbols: SymbolLayer[],
+    background: BackgroundLayer | null,
+  ): MapOperationResult {
+    const { x: ox, y: oy } = this.origin;
+    const f = this.factor;
+    const matrix = [
+      [f, 0, ox - f * ox],
+      [0, f, oy - f * oy],
+      [0, 0, 1],
+    ];
+    return {
+      sourceWalls: mapSegments(walls, (segment) => ({
+        ...segment,
+        points: segment.points.map((p) => transformPoint(p, matrix)),
+      })),
+      symbolsCad: symbols.map((layer) => layer.transformPoints(matrix)),
+      background: background && {
+        ...background,
+        x: ox + (background.x - ox) * f,
+        y: oy + (background.y - oy) * f,
+        width: background.width * f,
+        height: background.height * f,
+      },
+    };
   }
 }

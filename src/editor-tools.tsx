@@ -36,6 +36,7 @@ import {
   DeleteWallOperation,
   InsertPointOperation,
   MoveVerticesOperation,
+  ScaleMapOperation,
   SetBackgroundOperation,
   SetSymbolInstanceOperation,
   TranslateWallOperation,
@@ -353,7 +354,9 @@ function snapSymbolToWall(
   }
   const dir = { x: n.x * side, y: n.y * side };
   // A native symbol with rotation r extends from its anchor towards (sin r, -cos r).
-  const rotation = normalizeDegrees((Math.atan2(dir.x, -dir.y) * 180) / Math.PI);
+  const rotation = normalizeDegrees(
+    (Math.atan2(dir.x, -dir.y) * 180) / Math.PI,
+  );
   return {
     pos: gridAlongEdge(best.point, best.a, best.b, grid),
     rotation: Math.round(rotation * 1000) / 1000,
@@ -427,7 +430,9 @@ function parseNumberInput(text: string): number | null {
   try {
     // Input is restricted to digits and arithmetic operators above.
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
-    const evaluate = new Function(`"use strict"; return (${t});`) as () => unknown;
+    const evaluate = new Function(
+      `"use strict"; return (${t});`,
+    ) as () => unknown;
     const v = evaluate();
     return typeof v === "number" && Number.isFinite(v) ? v : null;
   } catch {
@@ -616,8 +621,8 @@ function VertexPanel({
       </div>
       {connectedCount > 1 && (
         <Hint>
-          Connected to {connectedCount - 1} other wall end(s), which move
-          along. Alt-drag moves only this one.
+          Connected to {connectedCount - 1} other wall end(s), which move along.
+          Alt-drag moves only this one.
         </Hint>
       )}
       <SmallButton onClick={onDelete} title="Delete / Backspace">
@@ -638,7 +643,11 @@ function WallPanel({
   segment: PolyWithId;
   layerName: string;
   layerNames: string[];
-  onUpdate: (u: { points?: Point[]; closed?: boolean; layerName?: string }) => void;
+  onUpdate: (u: {
+    points?: Point[];
+    closed?: boolean;
+    layerName?: string;
+  }) => void;
   onMoveVertex: (pointIndex: number, p: Point) => void;
   onDelete: () => void;
 }) {
@@ -927,7 +936,11 @@ export function SelectTool({ ctx }: { ctx: EditorContext }) {
     setSelection(null);
   }
 
-  function moveVertexWithConnected(segmentId: number, pointIndex: number, p: Point) {
+  function moveVertexWithConnected(
+    segmentId: number,
+    pointIndex: number,
+    p: Point,
+  ) {
     const found = findSegment(map, segmentId);
     if (!found) {
       return;
@@ -936,7 +949,11 @@ export function SelectTool({ ctx }: { ctx: EditorContext }) {
       segments,
       found.segment.points[pointIndex],
     );
-    if (!targets.some((t) => t.segmentId === segmentId && t.pointIndex === pointIndex)) {
+    if (
+      !targets.some(
+        (t) => t.segmentId === segmentId && t.pointIndex === pointIndex,
+      )
+    ) {
       targets.push({ segmentId, pointIndex });
     }
     ctx.onCommit(new MoveVerticesOperation(targets, p));
@@ -998,7 +1015,8 @@ export function SelectTool({ ctx }: { ctx: EditorContext }) {
       case "r":
       case "R":
         if (selected?.kind === "symbol") {
-          const { pos, rotation, layerIndex, instanceIndex } = selected.instance;
+          const { pos, rotation, layerIndex, instanceIndex } =
+            selected.instance;
           ctx.onCommit(
             new SetSymbolInstanceOperation(
               layerIndex,
@@ -1100,7 +1118,11 @@ export function SelectTool({ ctx }: { ctx: EditorContext }) {
           segment: selected.segment,
           layerName: selected.layerName,
           layerNames: map.getAvailableWallLayers(),
-          onUpdate: (u: { points?: Point[]; closed?: boolean; layerName?: string }) => {
+          onUpdate: (u: {
+            points?: Point[];
+            closed?: boolean;
+            layerName?: string;
+          }) => {
             ctx.onCommit(new UpdateWallOperation(segmentId, u));
           },
           onMoveVertex: (idx: number, p: Point) => {
@@ -1444,8 +1466,16 @@ function DrawWallCompanion({
           Relative to last point (dx, dy)
         </label>
         <div className="flex gap-2">
-          <NumberField label={isRelative ? "dx" : "X"} value={x} onCommit={setX} />
-          <NumberField label={isRelative ? "dy" : "Y"} value={y} onCommit={setY} />
+          <NumberField
+            label={isRelative ? "dx" : "X"}
+            value={x}
+            onCommit={setX}
+          />
+          <NumberField
+            label={isRelative ? "dy" : "Y"}
+            value={y}
+            onCommit={setY}
+          />
         </div>
         <SmallButton
           onClick={() => {
@@ -1500,10 +1530,7 @@ export function DrawWallTool({ ctx }: { ctx: EditorContext }) {
     const base = snapTargetsFor(visibleSegments(map, visibleWallLayers));
     return {
       vertices: [...base.vertices, ...points],
-      edges: [
-        ...base.edges,
-        ...segmentEdges({ points, closed: false }),
-      ],
+      edges: [...base.edges, ...segmentEdges({ points, closed: false })],
     };
   }, [map, visibleWallLayers, points]);
 
@@ -1524,7 +1551,13 @@ export function DrawWallTool({ ctx }: { ctx: EditorContext }) {
       (p, idx) => idx === 0 || dist(p, points[idx - 1]) > COINCIDENT_EPS,
     );
     if (cleaned.length >= (closed ? 3 : 2)) {
-      ctx.onCommit(new AddWallOperation(layer.trim() || DEFAULT_WALL_LAYER, cleaned, closed));
+      ctx.onCommit(
+        new AddWallOperation(
+          layer.trim() || DEFAULT_WALL_LAYER,
+          cleaned,
+          closed,
+        ),
+      );
     }
     setPoints([]);
   }
@@ -1657,7 +1690,9 @@ export function DrawWallTool({ ctx }: { ctx: EditorContext }) {
           className="fill-white stroke-blue-600"
         />
       ))}
-      {cursor && <SnapIndicator point={cursor.point} kind={cursor.kind} k={zoomK} />}
+      {cursor && (
+        <SnapIndicator point={cursor.point} kind={cursor.kind} k={zoomK} />
+      )}
       {cursor && last && (
         <text
           x={cursor.point.x + 10 / zoomK}
@@ -1708,7 +1743,11 @@ function SnapIndicator({
       );
     default:
       return (
-        <g strokeWidth={1} vectorEffect="non-scaling-stroke" className="stroke-blue-600">
+        <g
+          strokeWidth={1}
+          vectorEffect="non-scaling-stroke"
+          className="stroke-blue-600"
+        >
           <line
             x1={point.x - s}
             x2={point.x + s}
@@ -1728,7 +1767,7 @@ function SnapIndicator({
   }
 }
 
-// Add symbol tool 
+// Add symbol tool
 
 const SYMBOL_LABELS: Record<string, string> = {
   WC: "Toilet",
@@ -1794,8 +1833,8 @@ function AddSymbolCompanion({
         </SmallButton>
       </div>
       <Hint>
-        Click to place. Near a wall the symbol snaps onto it and faces away
-        from it (hold Alt to place freely with the rotation above). Fine-tune
+        Click to place. Near a wall the symbol snaps onto it and faces away from
+        it (hold Alt to place freely with the rotation above). Fine-tune
         coordinates afterwards with Select.
       </Hint>
     </div>
@@ -1903,7 +1942,6 @@ export function AddSymbolTool({ ctx }: { ctx: EditorContext }) {
     </g>
   );
 }
-
 
 function BackgroundCompanion({
   background,
@@ -2063,6 +2101,8 @@ function BackgroundCompanion({
         <div className="space-y-2">
           <Hint>
             Click two points on the background whose real distance you know.
+            Walls and symbols already drawn are scaled along with the
+            background, so they stay in place on it.
           </Hint>
           {calibrationDistance !== null && (
             <>
@@ -2212,12 +2252,11 @@ export function BackgroundTool({ ctx }: { ctx: EditorContext }) {
       calibrating,
       calibrationDistance,
       onSetPdfPage: setPdfPage,
-      onReloadPage:
-        lastFile?.name.toLowerCase().endsWith(".pdf")
-          ? () => {
-              void load(lastFile, pdfPage);
-            }
-          : null,
+      onReloadPage: lastFile?.name.toLowerCase().endsWith(".pdf")
+        ? () => {
+            void load(lastFile, pdfPage);
+          }
+        : null,
       onFile: (f: File) => {
         void load(f, pdfPage);
       },
@@ -2237,15 +2276,8 @@ export function BackgroundTool({ ctx }: { ctx: EditorContext }) {
         }
         const f = real / calibrationDistance;
         const origin = calibPoints[0];
-        ctx.onCommit(
-          new SetBackgroundOperation({
-            ...bg,
-            x: origin.x + (bg.x - origin.x) * f,
-            y: origin.y + (bg.y - origin.y) * f,
-            width: bg.width * f,
-            height: bg.height * f,
-          }),
-        );
+        // scale drawn walls and symbols too, so they stay on the background
+        ctx.onCommit(new ScaleMapOperation(origin, f));
         setCalibrating(false);
         setCalibPoints([]);
       },
@@ -2326,7 +2358,7 @@ export function BackgroundTool({ ctx }: { ctx: EditorContext }) {
   );
 }
 
-// Tactile map scale 
+// Tactile map scale
 
 /**
  * Finds the scale at which the final map gets `targetMm` wide (or high).
@@ -2416,7 +2448,9 @@ export function ScalePanel({
           </div>
         </div>
       ) : (
-        <p className="text-xs text-gray-600">Size shows once there are walls.</p>
+        <p className="text-xs text-gray-600">
+          Size shows once there are walls.
+        </p>
       )}
       <p className="max-w-52 text-xs text-gray-600">
         Type a width or height to fit the map to a plate. Symbols and wall

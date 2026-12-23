@@ -10,6 +10,10 @@ SYMBOLS_DIR = (Path(__file__).parent.parent.parent / "src" / "symbols").as_posix
 # 19 for maps saved before the editor had a scale setting.
 DEFAULT_UNIT_MM_FACTOR = 19.0
 UNIT_MM_FACTOR = DEFAULT_UNIT_MM_FACTOR
+# The map's own scale from its JSON. UNIT_MM_FACTOR differs from it when a
+# scaled variant is generated; decisions like merging sinks are made at this
+# scale, so variants merge the same sinks as the original.
+BASE_UNIT_MM_FACTOR = DEFAULT_UNIT_MM_FACTOR
 
 WALL_WIDTH = 1.5
 WALL_HEIGHT = 1.5
@@ -271,9 +275,11 @@ def generate_legend(has_steps: bool, has_urinal: bool) -> cq.Assembly:
     return a
 
 
-def generate_map(data) -> tuple[cq.Assembly, bool, bool]:  # map, has_steps, has_urinal
-    global UNIT_MM_FACTOR
-    UNIT_MM_FACTOR = data.get("mmPerUnit", DEFAULT_UNIT_MM_FACTOR)
+def generate_map(data, mm_per_unit: float | None = None) -> tuple[cq.Assembly, bool, bool]:  # map, has_steps, has_urinal
+    """mm_per_unit overrides the map's own "mmPerUnit" scale when given."""
+    global UNIT_MM_FACTOR, BASE_UNIT_MM_FACTOR
+    BASE_UNIT_MM_FACTOR = data.get("mmPerUnit", DEFAULT_UNIT_MM_FACTOR)
+    UNIT_MM_FACTOR = mm_per_unit if mm_per_unit is not None else BASE_UNIT_MM_FACTOR
     a = cq.Assembly()
     tactile_map = cq.Workplane("XY")
 
@@ -423,10 +429,48 @@ def _remove_walls(face, walls: cq.Workplane):
             face_cut = result
     return face_cut.faces(cq.selectors.AreaNthSelector(-1))
 
-# Neighbouring sinks closer than this (along the wall, in mm) are merged into
-# one. Sinks snapped next to each other in the editor are 15 mm apart, a bit
-# less than the sink's own width.
+# Neighbouring sinks closer than this (along the wall, in mm at the map's own
+# scale) are merged into one. Sinks snapped next to each other in the editor
+# are about 15 mm apart, a bit less than the sink's own width.
 SINK_MERGE_DISTANCE = 17.0
+
+
+def _sink_neighbours(locations):
+    """Pairs of sinks that are merged into one: same row, same direction and
+    closer than SINK_MERGE_DISTANCE at the map's own scale. Yields
+    (a, dx, dy) with b's position in a's frame (x along the wall)."""
+    max_dx = SINK_MERGE_DISTANCE * UNIT_MM_FACTOR / BASE_UNIT_MM_FACTOR
+    for i, (xa, ya, ra) in enumerate(locations):
+        rad = math.radians(ra)
+        for xb, yb, rb in locations[i + 1:]:
+            if abs((ra - rb + 180) % 360 - 180) > 1:
+                continue  # not facing the same way
+            dx = (xb - xa) * math.cos(rad) + (yb - ya) * math.sin(rad)
+            dy = -(xb - xa) * math.sin(rad) + (yb - ya) * math.cos(rad)
+            if abs(dy) > 0.5 or not 0 < abs(dx) < max_dx:
+                continue  # not next to each other in the same row
+            yield (xa, ya, ra), dx, dy
+
+
+def _sink_bridges(locations, xmin, xmax, ymin, ymax) -> list[cq.Sketch]:
+    """Rectangles joining the given box (in the sink's own frame) of every
+    pair of merged neighbouring sinks, from a's edge to b's opposite edge."""
+    bridges = []
+    for (xa, ya, ra), dx, dy in _sink_neighbours(locations):
+        # slightly overlapping both boxes
+        if dx > 0:
+            x0, x1 = xmax - 0.1, dx + xmin + 0.1
+        else:
+            x0, x1 = dx + xmax - 0.1, xmin + 0.1
+        if x1 <= x0:
+            continue  # boxes already overlap
+        bridge = (
+            cq.Sketch()
+            .push([((x0 + x1) / 2, (ymin + ymax) / 2 + dy / 2)])
+            .rect(x1 - x0, ymax - ymin)
+        )
+        bridges.append(bridge.moved(cq.Location(xa, ya, 0, 0, 0, ra)))
+    return bridges
 
 
 def _sink_cut_bridges(locations, wb_cut: cq.Sketch) -> list[cq.Sketch]:
@@ -435,32 +479,24 @@ def _sink_cut_bridges(locations, wb_cut: cq.Sketch) -> list[cq.Sketch]:
     The interior cut-out of one sink is narrower than the editor's sink
     spacing, so without these a thin ridge stays between neighbours."""
     # the rectangular part of the cut-out, in the sink's own frame
-    cut_box = max(wb_cut._faces.Faces(), key=lambda f: f.BoundingBox().xlen).BoundingBox()  # type: ignore
-    bridges = []
-    for i, (xa, ya, ra) in enumerate(locations):
-        rad = math.radians(ra)
-        for xb, yb, rb in locations[i + 1:]:
-            if abs((ra - rb + 180) % 360 - 180) > 1:
-                continue  # not facing the same way
-            # position of b in a's frame: x along the wall, y away from it
-            dx = (xb - xa) * math.cos(rad) + (yb - ya) * math.sin(rad)
-            dy = -(xb - xa) * math.sin(rad) + (yb - ya) * math.cos(rad)
-            if abs(dy) > 0.5 or not 0 < abs(dx) < SINK_MERGE_DISTANCE:
-                continue  # not next to each other in the same row
-            # from a's cut-out edge to b's opposite cut-out edge, slightly overlapping
-            if dx > 0:
-                x0, x1 = cut_box.xmax - 0.1, dx + cut_box.xmin + 0.1
-            else:
-                x0, x1 = dx + cut_box.xmax - 0.1, cut_box.xmin + 0.1
-            if x1 <= x0:
-                continue  # cut-outs already overlap
-            bridge = (
-                cq.Sketch()
-                .push([((x0 + x1) / 2, (cut_box.ymin + cut_box.ymax) / 2 + dy / 2)])
-                .rect(x1 - x0, cut_box.ylen)
-            )
-            bridges.append(bridge.moved(cq.Location(xa, ya, 0, 0, 0, ra)))
-    return bridges
+    cut_box = _sink_cut_box(wb_cut)
+    return _sink_bridges(locations, cut_box.xmin, cut_box.xmax, cut_box.ymin, cut_box.ymax)
+
+
+def _sink_cut_box(wb_cut: cq.Sketch):
+    return max(wb_cut._faces.Faces(), key=lambda f: f.BoundingBox().xlen).BoundingBox()  # type: ignore
+
+
+def _sink_base_bridges(locations, wb_base: cq.Sketch, wb_cut: cq.Sketch) -> list[cq.Sketch]:
+    """Extra base pieces that keep merged neighbours one solid sink when they
+    are further apart than the base is wide (scaled-up variants).
+
+    Covers the rectangular body of the base: the cut-out's rectangle plus the
+    base's rim around it (the bowls on the wall side are left out)."""
+    base_box = wb_base._faces.BoundingBox()  # type: ignore
+    cut_box = _sink_cut_box(wb_cut)
+    rim = base_box.ymax - cut_box.ymax
+    return _sink_bridges(locations, base_box.xmin, base_box.xmax, cut_box.ymin - rim, base_box.ymax)
 
 
 def _create_wb_symbols(locations, wb_base_dims, wb_cut_dims, walls) -> cq.Workplane:
@@ -474,16 +510,19 @@ def _create_wb_symbols(locations, wb_base_dims, wb_cut_dims, walls) -> cq.Workpl
 
     wb_base = cq.Sketch().importDXF(f"{SYMBOLS_DIR}/sink2_base.dxf").moved(- (wb_base_dims.xlen  + wb_base_dims.xmin)  / 2 + SYMBOL_OFFSET["Sink"], - (wb_base_dims.ylen  + wb_base_dims.ymin)  / 2, 0)
 
+    wb_cut = cq.Sketch().importDXF(f"{SYMBOLS_DIR}/sink2_cut.dxf").moved(- (wb_cut_dims.xlen + wb_cut_dims.xmin)  / 2 -0.3 + SYMBOL_OFFSET["Sink"], - (wb_cut_dims.ylen  + wb_cut_dims.ymin)  / 2, 0)
+
     wb_fuse = cq.Sketch()
     for loc in locations_m:
         wb_fuse = wb_fuse.face(wb_base.moved(loc))
+    for bridge in _sink_base_bridges(locations, wb_base, wb_cut):
+        wb_fuse = wb_fuse.face(bridge)
 
     wb_base_wp = cq.Workplane("XY").placeSketch(wb_fuse).extrude(SYMBOL_HIGHT)
 
     wb_base = wb_base_wp.faces("<Z").each(lambda f: _remove_walls(f, walls), combine=False)
     wb_base = cq.Workplane("XY").add(wb_base.wires())
 
-    wb_cut = cq.Sketch().importDXF(f"{SYMBOLS_DIR}/sink2_cut.dxf").moved(- (wb_cut_dims.xlen + wb_cut_dims.xmin)  / 2 -0.3 + SYMBOL_OFFSET["Sink"], - (wb_cut_dims.ylen  + wb_cut_dims.ymin)  / 2, 0)
     wb_cut_fuse = cq.Sketch()
     for loc in locations_m:
         wb_cut_fuse = wb_cut_fuse.face(wb_cut.moved(loc))
