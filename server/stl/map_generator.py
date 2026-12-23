@@ -410,7 +410,17 @@ def _create_wc_symbol(locations, wc_icon_dims) -> cq.Workplane:
 def _remove_walls(face, walls: cq.Workplane):
     cut_walls = walls.translate(cq.Vector(0,0,-1))
     cut_walls = cut_walls.faces("<Z").extrude(4, combine=False)
-    face_cut = cq.Shape.cut(face, cut_walls.val())
+    #face_cut = cq.Shape.cut(face, cut_walls.val())
+    # Cut wall by wall: cutting with all walls at once as a single compound
+    # fails (returns an empty shape) when wall solids overlap or touch?
+    face_cut = face
+    for wall in cut_walls.solids().vals():
+        a, b = face_cut.BoundingBox(), wall.BoundingBox()
+        if a.xmax < b.xmin or b.xmax < a.xmin or a.ymax < b.ymin or b.ymax < a.ymin:
+            continue
+        result = cq.Shape.cut(face_cut, wall)
+        if result.Faces():
+            face_cut = result
     return face_cut.faces(cq.selectors.AreaNthSelector(-1))
 
 # Neighbouring sinks closer than this (along the wall, in mm) are merged into
