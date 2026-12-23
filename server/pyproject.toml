@@ -5,7 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "cadquery>=2.6.1",
+    "cadquery>=2.8.0",
     "cadquery-png-plugin>=1.1.0",
     "cqkit>=0.5.8",
     "ezdxf[draw]>=1.4.3",
@@ -16,3 +16,12 @@ dependencies = [
 [project.scripts]
 start = "main:start"
 
+[tool.uv]
+# Use uv's own Python builds because of arm64 debian container :/
+python-preference = "managed"
+# Every dependency must have wheels for these platforms
+required-environments = [
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
